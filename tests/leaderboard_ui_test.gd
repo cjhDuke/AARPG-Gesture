@@ -88,6 +88,9 @@ func _run() -> void:
 		push_error("Use isolated APPDATA under .stage1_checks for UI tests")
 		get_tree().quit(2)
 		return
+	var tutorial_config := ConfigFile.new()
+	tutorial_config.set_value("tutorial", "state", "skipped")
+	_check(tutorial_config.save("user://tutorial.cfg") == OK, "Isolated guest fixture skips tutorial")
 	AuthManager.set_process(false)
 	LeaderboardManager.set("network_enabled", false)
 	AuthManager.startup_prompt_handled = true
@@ -175,8 +178,8 @@ func _run() -> void:
 		return
 	var arena := get_tree().current_scene as SurvivalArena
 	var hud := arena.hud
-	RunStats.begin_run()
-	for milestone in range(1, 10):
+	RunStats.begin_run(false, 0, 11, StageData.CURRENT_RULESET)
+	for milestone in range(1, 12):
 		RunStats.record_milestone(milestone)
 	RunStats.finish_run(true, 2147483647)
 	arena.kills = 2147483647
@@ -186,6 +189,7 @@ func _run() -> void:
 	_check(not PlayerHud.visible, "Actual end-run hides the independent player vitals HUD")
 	_check(hud.ranking_label.is_visible_in_tree() and hud.get_node("ResultLayer").layer > 10, "Result ranking stays visible above the camera panel")
 	_check(hud.result_extra.text.contains("2147483647") and hud.result_extra.text.contains("NEW BEST KILLS"), "Result uses persisted owner BEST and new record")
+	_check(hud.result_stats.text.contains("PROGRESS 11/11"), "v2 result displays the actual milestone denominator")
 	_check(hud.ranking_label.text.contains("NOT RANKED"), "Result never claims upload")
 	_check(hud.result_extra.get_minimum_size().x <= 300, "Large kill counts fit result frame")
 	await _capture("victory-result")
@@ -265,10 +269,11 @@ func _run() -> void:
 	hud.hide_result()
 	RunStats.abandon_run()
 	LevelManager.practice_mode = true
-	RunStats.begin_run()
+	RunStats.begin_run(false, 0, 7)
 	_check(hud._ranking_badge.text.contains("PRACTICE"), "Practice badge distinct")
 	RunStats.finish_run(false, 999)
 	hud.show_result(false, 999, 0)
+	_check(hud.result_stats.text.contains("PROGRESS 0/7"), "practice result displays its custom milestone denominator")
 	_check(not hud.leaderboard_button.visible, "Practice has no online entry")
 	_check(hud.retry_button.focus_neighbor_right == hud.title_button.get_path(), "Practice result focus skips hidden leaderboard")
 	_check(not FileAccess.file_exists("user://account/session.dat"), "Tests never store real credentials")

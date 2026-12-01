@@ -240,7 +240,8 @@ func show_result( victory : bool, kills : int, best : int ) -> void:
 	var continued := bool(result.get("continued", false))
 	var new_best := bool(result.get("new_best_kills", false))
 	var best_for_run := int(result.get("best_kills", best))
-	result_stats.text = "PROGRESS %d/9   %s %s" % [progress, "SESSION TIME" if continued else "TIME", RunStats.format_time(elapsed_ms)]
+	var milestone_limit := int(result.get("milestone_limit", 9))
+	result_stats.text = "PROGRESS %d/%d   %s %s" % [progress, milestone_limit, "SESSION TIME" if continued else "TIME", RunStats.format_time(elapsed_ms)]
 	result_extra.text = "KILLS %d   BEST KILLS %d\n%s" % [kills, best_for_run, "NEW BEST KILLS!" if new_best else ""]
 	_update_result_ranking_label(result)
 	trophy.visible = victory

@@ -5,6 +5,8 @@ const TITLE := "res://ui/title/title_scene.tscn"
 const TrainingRoom = preload("res://levels/tutorial/tutorial_room.gd")
 const Step = TrainingRoom.Step
 const FIXTURE_ACCOUNT := "10101010-1010-4010-8010-101010101010"
+const OTHER_ACCOUNT := "20202020-2020-4020-8020-202020202020"
+const GUEST_STATE_PATH := "user://tutorial.cfg"
 
 var _failure := false
 
@@ -75,12 +77,18 @@ func _run() -> void:
 	AuthManager.set_process(false)
 	AuthManager.startup_prompt_handled = true
 	get_tree().current_scene = null
-	if not LevelManager.practice_mode:
+	var args := OS.get_cmdline_user_args()
+	var guest_mode := "--test-guest" in args or "--test-guest-skip" in args or "--test-guest-restart" in args or "--test-guest-login-switch" in args
+	if not LevelManager.practice_mode and not guest_mode:
 		# Give the real title router the same state it receives from account sign-in.
 		AuthManager.authenticated = true
 		AuthManager.user_id = FIXTURE_ACCOUNT
 		AuthManager._tutorial_state = "pending"
 		_check(SaveManager.set_profile(FIXTURE_ACCOUNT), "Bind fixture save profile")
+	elif guest_mode:
+		AuthManager.authenticated = false
+		AuthManager.user_id = ""
+		AuthManager._tutorial_state = ""
 	get_tree().change_scene_to_file(TITLE)
 	if not await _start():
 		get_tree().quit(1)
@@ -89,16 +97,31 @@ func _run() -> void:
 		await _wait_for_wave()
 		get_tree().quit(int(_failure))
 		return
-	if not await _until(func() -> bool: return get_tree().current_scene is TrainingRoom and not LevelManager.is_loading_level, "Pending account enters pre-stage room"):
+	if "--test-guest-restart" in args:
+		_check(_read_guest_state() in ["completed", "skipped"], "Guest tutorial state survives a fresh process")
+		_check(not AuthManager.authenticated and AuthManager.user_id.is_empty(), "Restart remains a guest")
+		_check(await _wait_for_wave(), "Completed guest tutorial starts directly in survival")
+		_check(_read_guest_state() in ["completed", "skipped"], "Returning to survival does not alter guest memory")
+		print("TUTORIAL FLOW ", "FAIL" if _failure else "PASS")
+		get_tree().quit(int(_failure))
+		return
+	if not await _until(func() -> bool: return get_tree().current_scene is TrainingRoom and not LevelManager.is_loading_level, "First guest or pending account enters pre-stage room"):
 		get_tree().quit(1)
 		return
 	var room := get_tree().current_scene as TrainingRoom
 	_check(RunStats.get_run_snapshot().is_empty(), "Training has no active ranked statistics")
 	_check(SaveManager.list_saves().is_empty(), "Training has no autosave")
-	if "--test-skip" in OS.get_cmdline_user_args():
+	if "--test-guest-login-switch" in args:
+		AuthManager.authenticated = true
+		AuthManager.user_id = FIXTURE_ACCOUNT
+		AuthManager._tutorial_state = "pending"
+	if "--test-account-switch" in args:
+		AuthManager.authenticated = true
+		AuthManager.user_id = OTHER_ACCOUNT
+	if "--test-skip" in args or "--test-guest-skip" in args:
 		room.actions.get_node("Controls/TitleButton").pressed.emit()
 		room.actions._accept.pressed.emit()
-		_check(AuthManager.should_start_tutorial(), "Returning to title leaves tutorial pending")
+		_check(AuthManager.should_start_tutorial() or guest_mode, "Returning to title leaves tutorial pending")
 		if not await _start() or not await _until(func() -> bool: return get_tree().current_scene is TrainingRoom and not LevelManager.is_loading_level, "Pending account can return to training"):
 			get_tree().quit(1)
 			return
@@ -115,15 +138,39 @@ func _run() -> void:
 		await _play_lessons(room)
 	if await _wait_for_wave():
 		var arena := get_tree().current_scene as SurvivalArena
+		if guest_mode:
+			var expected_state := "skipped" if "--test-guest-skip" in args else "completed"
+			_check(_read_guest_state() == expected_state, "Guest terminal result is persisted locally before survival")
 		_check(arena.kills == 0 and arena.loot.bag_apples == 0 and arena.loot.bag_potions == 0, "First wave starts with empty inventory and zero kills")
 		_check(arena.controller.owned_levels().is_empty() and PlayerManager.player.hp == PlayerManager.player.max_hp, "Training upgrades and damage are reset")
-		_check(not AuthManager.should_start_tutorial() or LevelManager.tutorial_preview, "Terminal tutorial result prevents repeating the normal route")
+		if guest_mode:
+			_check(not AuthManager.should_start_tutorial() or "--test-guest-login-switch" in args, "Guest result does not create an account tutorial state")
+			_check(_read_guest_state() in ["completed", "skipped"], "Guest result remains locally readable")
+			_check(AuthManager._tutorial_pending.get(FIXTURE_ACCOUNT, "").is_empty(), "Guest tutorial does not write account progress")
+			if "--test-guest-login-switch" in args:
+				_check(AuthManager.should_start_tutorial(), "A login during guest training does not consume the account tutorial")
+		else:
+			_check(not AuthManager.should_start_tutorial() or LevelManager.tutorial_preview or "--test-account-switch" in args, "Terminal tutorial result prevents repeating the normal route")
+			_check(_read_guest_state().is_empty(), "Account tutorial does not write guest memory")
+			if "--test-account-switch" in args:
+				_check(AuthManager._tutorial_pending.get(FIXTURE_ACCOUNT, "") == "completed", "Account result remains bound to the owner captured at tutorial start")
+				_check(AuthManager._tutorial_pending.get(OTHER_ACCOUNT, "").is_empty(), "Account switch does not receive another account's tutorial result")
+			if LevelManager.tutorial_preview:
+				_check(AuthManager._tutorial_pending.get(FIXTURE_ACCOUNT, "").is_empty(), "Tutorial preview does not write account progress")
 	print("TUTORIAL FLOW ", "FAIL" if _failure else "PASS")
 	get_tree().quit(int(_failure))
 
 
 func _wait_for_wave() -> bool:
 	return await _until(func() -> bool: return get_tree().current_scene is SurvivalArena and get_tree().current_scene.wave == 1 and not LevelManager.is_loading_level, "First survival wave starts")
+
+
+func _read_guest_state() -> String:
+	var config := ConfigFile.new()
+	if config.load(GUEST_STATE_PATH) != OK:
+		return ""
+	var state := str(config.get_value("tutorial", "state", ""))
+	return state if state in ["completed", "skipped"] else ""
 
 
 func _play_lessons(room: TrainingRoom) -> void:

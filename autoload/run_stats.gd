@@ -211,6 +211,7 @@ func _make_snapshot(victory: bool) -> Dictionary:
 	var reason := "PRACTICE MODE" if _run_practice else "CONTINUED RUN" if _continued else "ONLINE RANKING NOT AVAILABLE"
 	return {
 		"progress": _progress,
+		"milestone_limit": _milestone_limit,
 		"elapsed_ms": _elapsed_ms(),
 		"rank_time_ms": rank_time,
 		"milestone_ms": _milestone_ms.duplicate(),

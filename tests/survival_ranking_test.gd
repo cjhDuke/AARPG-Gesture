@@ -62,6 +62,13 @@ func _run() -> void:
 	AuthManager.startup_prompt_handled = true
 	GestureInput.set_process(false)
 	AudioServer.set_bus_mute(0, true)
+	var tutorial := ConfigFile.new()
+	tutorial.set_value("tutorial", "state", "skipped")
+	var tutorial_saved := tutorial.save("user://tutorial.cfg") == OK
+	_check(tutorial_saved, "Seed a guest who has skipped training")
+	if not tutorial_saved:
+		get_tree().quit(1)
+		return
 	get_tree().current_scene = null
 	get_tree().change_scene_to_file("res://ui/title/title_scene.tscn")
 	if not await _until(func() -> bool: return get_tree().current_scene != null):
@@ -141,9 +148,9 @@ func _run() -> void:
 	# Boss 的最后一击停止计时，死亡演出仍走原来的 defeated -> 结算。
 	arena.wave_timer.stop()
 	arena.spawner.clear()
-	for milestone in range(4, 7):
+	for milestone in range(4, 9):
 		RunStats.record_milestone(milestone)
-	arena._load_stage(2)
+	arena._load_stage(3)
 	arena._begin_boss()
 	before = _elapsed()
 	await _wait(0.15)
@@ -162,7 +169,7 @@ func _run() -> void:
 	_check(boss.phase == WizardBoss.Phase.STUN and boss.vulnerable, "Breaking stone armor opens its damage window")
 	_check(_elapsed() > before + 50, "Boss battle clock advances during the vulnerable phase")
 	boss._on_damaged(hit)
-	_check(RunStats.get_run_snapshot()["progress"] == 7, "Stone segment clear records milestone")
+	_check(RunStats.get_run_snapshot()["progress"] == 9, "Stone segment clear records milestone")
 	var stone_clear_time := _elapsed()
 	if not await _until(func() -> bool: return boss.form_title() == "HANDS" and boss.phase == WizardBoss.Phase.SHIELD and boss.current_form != null):
 		get_tree().quit(1)
@@ -172,7 +179,7 @@ func _run() -> void:
 	_check(_elapsed() > stone_clear_time, "Elapsed ranking time advances into the hands form")
 	boss.debug_advance_form()
 	boss.debug_advance_form()
-	_check(RunStats.get_run_snapshot()["progress"] == 8, "Both chain cuts record one segment")
+	_check(RunStats.get_run_snapshot()["progress"] == 10, "Both chain cuts record one segment")
 	var hands_clear_time := _elapsed()
 	if not await _until(func() -> bool: return boss.form_title() == "CORE" and boss.phase == WizardBoss.Phase.SHIELD and boss.current_form != null):
 		get_tree().quit(1)
@@ -181,9 +188,9 @@ func _run() -> void:
 	await _wait(0.12)
 	_check(_elapsed() > hands_clear_time, "Elapsed ranking time advances into the core form")
 	boss.debug_advance_form()
-	_check(RunStats.get_run_snapshot()["progress"] == 8 and boss.seg_hp > 0, "First core return only removes half the segment")
+	_check(RunStats.get_run_snapshot()["progress"] == 10 and boss.seg_hp > 0, "First core return only removes half the segment")
 	boss.debug_advance_form()
-	_check(RunStats.get_run_snapshot()["progress"] == 9, "Second core return clears the final segment")
+	_check(RunStats.get_run_snapshot()["progress"] == 11, "Second core return clears the final segment")
 	_check(boss.phase == WizardBoss.Phase.DYING, "Final segment enters the death presentation")
 	hit.free()
 	before = _elapsed()
@@ -193,6 +200,7 @@ func _run() -> void:
 		get_tree().quit(1)
 		return
 	_check(RunStats.get_last_result()["victory"], "Victory result recorded")
+	_check(arena.hud.result_stats.text.begins_with("PROGRESS 11/11"), "Formal victory displays all eleven milestones")
 	_check(not arena.hud.is_boss_bar_visible() and get_tree().get_nodes_in_group("boss_fx").is_empty(), "Victory removes form hazards and boss effects")
 	_check(RunStats.get_last_result()["elapsed_ms"] == before, "Victory result does not count death animation")
 	_check(RunStats.get_last_result()["ranking_status"] == "NOT RANKED", "Candidate never claims online upload")
