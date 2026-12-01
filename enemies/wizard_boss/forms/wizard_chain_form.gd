@@ -14,6 +14,22 @@ const CHAIN_TEAL := Color(0.35, 0.59, 0.55, 1.0)
 const CHAIN_TEAL_LIGHT := Color(0.57, 0.72, 0.61, 1.0)
 const COPPER := Color(0.72, 0.39, 0.22, 1.0)
 const WARM_GOLD := Color(0.96, 0.69, 0.32, 1.0)
+const DANGER_EDGE := Color(1.0, 0.60, 0.31, 0.94)
+const MARKER_DARK := Color(0.10, 0.20, 0.23, 1.0)
+const MARKER_TEAL := Color(0.54, 0.96, 0.91, 1.0)
+const CUT_SPARK_DURATION := 0.34
+
+class ChainMarkerLayer extends Node2D:
+	var form: WizardChainForm
+
+	func _draw() -> void:
+		if is_instance_valid(form):
+			form._draw_overlay_markers(self)
+
+var _cut_feedback_position := Vector2.ZERO
+var _cut_feedback_time := 0.0
+var _cut_y := [152.0, 152.0]
+var _marker_layer: ChainMarkerLayer
 
 var chains_cut: int = 0
 var _cut := [false, false]
@@ -28,6 +44,10 @@ var _anim_time := 0.0
 
 func _ready() -> void:
 	z_index = 1
+	_marker_layer = ChainMarkerLayer.new()
+	_marker_layer.form = self
+	_marker_layer.z_index = 2
+	add_child(_marker_layer)
 	for side in 2:
 		var hand := Sprite2D.new()
 		hand.texture = HANDS
@@ -52,6 +72,8 @@ func step(delta: float) -> void:
 	if not running:
 		return
 	_anim_time += delta
+	if _cut_feedback_time > 0.0:
+		_cut_feedback_time = maxf(0.0, _cut_feedback_time - delta)
 	if _attacking:
 		_attack_elapsed += delta
 		if not _attack_hit and _attack_elapsed >= ATTACK_WARNING:
@@ -76,6 +98,8 @@ func step(delta: float) -> void:
 				_hands[side].position.y = 152.0 + sin(_anim_time * 2.2 + side * PI) * 2.0
 			_hands[side].frame = 1 if not (_attacking and side == _attack_side and _attack_elapsed >= ATTACK_WARNING) else 6
 	queue_redraw()
+	if is_instance_valid(_marker_layer):
+		_marker_layer.queue_redraw()
 
 
 func inspect_boomerang(dart: Boomerang) -> void:
@@ -86,24 +110,19 @@ func inspect_boomerang(dart: Boomerang) -> void:
 	for side in 2:
 		if _cut[side]:
 			continue
-		if _chain_crossing_y(from, to, side) >= 0.0:
-			_cut_chain(side)
+		var crossing_y := _chain_crossing_y(from, to, side)
+		if crossing_y >= 0.0:
+			_cut_chain(side, Vector2(CHAIN_X[side], crossing_y))
 			return
 
 
 func hint(hand_mode: bool) -> String:
+	var preview := _preview_chain()
+	if preview >= 0:
+		return "OPEN HAND" if hand_mode else "RELEASE L"
 	if _attacking:
-		var side_text := "LEFT" if _attack_side == 0 else "RIGHT"
-		if _attack_elapsed >= ATTACK_WARNING:
-			return "DODGE RIGHT" if _attack_side == 0 else "DODGE LEFT"
-		return "MOVE OUT OF %s SIDE" % side_text
-	if chains_cut < 2 and hand_mode:
-		if _preview_chain() >= 0:
-			return "OPEN HAND TO CUT"
-		return "PAST THE CHAIN"
+		return "DODGE RIGHT" if _attack_side == 0 else "DODGE LEFT"
 	if chains_cut < 2:
-		if _preview_chain() >= 0:
-			return "RELEASE L TO CUT"
 		return "PAST THE CHAIN"
 	return "BOTH CHAINS CUT"
 
@@ -114,10 +133,13 @@ func is_casting() -> bool:
 
 func stop() -> void:
 	super.stop()
+	_cut_feedback_time = 0.0
 	for hand in _hands:
 		if is_instance_valid(hand):
 			hand.queue_free()
 	_hands.clear()
+	if is_instance_valid(_marker_layer):
+		_marker_layer.queue_free()
 	queue_redraw()
 
 
@@ -128,7 +150,7 @@ func debug_advance() -> void:
 			return
 
 
-func _cut_chain(side: int) -> void:
+func _cut_chain(side: int, hit_position: Vector2 = Vector2.ZERO) -> void:
 	if _cut[side]:
 		return
 	_cut[side] = true
@@ -140,6 +162,11 @@ func _cut_chain(side: int) -> void:
 		_attack_hit = true
 	if is_instance_valid(_hands[side]):
 		_hands[side].frame = 9
+	_cut_feedback_position = hit_position if hit_position != Vector2.ZERO else Vector2(CHAIN_X[side], (CHAIN_Y_MIN + CHAIN_Y_MAX) * 0.5)
+	_cut_y[side] = _cut_feedback_position.y
+	_cut_feedback_time = CUT_SPARK_DURATION
+	if is_instance_valid(_marker_layer):
+		_marker_layer.queue_redraw()
 	if is_instance_valid(boss.controller):
 		boss.controller.add_psi(PSI_REWARD)
 	if chains_cut >= 2:
@@ -218,6 +245,9 @@ func _preview_chain() -> int:
 
 func _draw() -> void:
 	var preview := _preview_chain()
+	# Keep the entire sweep warning below chains and the return route.
+	if _attacking and not _cut[_attack_side]:
+		_draw_half_arena_warning(_attack_rect(_attack_side), _attack_elapsed < ATTACK_WARNING)
 	for side in 2:
 		var x: float = CHAIN_X[side]
 		var color := COPPER if _cut[side] else CHAIN_TEAL
@@ -226,29 +256,21 @@ func _draw() -> void:
 		# Block links and dark gaps keep the chain legible at native game resolution.
 		for y in range(int(CHAIN_Y_MIN), int(CHAIN_Y_MAX), 8):
 			var link_y := y + 1
+			if _cut[side] and absf(float(link_y + 2) - _cut_y[side]) <= 4.0:
+				continue
 			draw_rect(Rect2i(int(x) - 3, link_y, 6, 5), Color(0.24, 0.18, 0.29), true)
 			draw_rect(Rect2i(int(x) - 2, link_y, 4, 3), color, true)
 			draw_rect(Rect2i(int(x) - 5, link_y + 1, 2, 2), color.darkened(0.28), true)
 			draw_rect(Rect2i(int(x) + 3, link_y + 1, 2, 2), color.darkened(0.28), true)
 		_draw_anchor(Vector2(x, CHAIN_Y_MIN - 5.0), color)
 		_draw_anchor(Vector2(x, CHAIN_Y_MAX + 5.0), color)
-		if _cut[side]:
-			_draw_pixel_slash(int(x) - 9, 147, COPPER)
-			_draw_pixel_slash(int(x) + 2, 153, WARM_GOLD)
 	# Predicted return route uses the projectile sprite center at both ends.
 	var dart := _guided_dart()
 	if is_instance_valid(dart) and is_instance_valid(player):
 		var start := to_local(dart.global_position + Boomerang.SPRITE_OFFSET)
 		var finish := to_local(player.global_position + Boomerang.SPRITE_OFFSET)
-		var route_color := WARM_GOLD if preview >= 0 else CHAIN_TEAL_LIGHT
+		var route_color := MARKER_TEAL if preview >= 0 else CHAIN_TEAL_LIGHT
 		_draw_pixel_route(start, finish, route_color, preview >= 0)
-		if preview >= 0:
-			var crossing_y := _chain_crossing_y(start, finish, preview)
-			_draw_hit_marker(int(CHAIN_X[preview]), int(crossing_y))
-	if _attacking and not _cut[_attack_side]:
-		var danger := _attack_rect(_attack_side)
-		var warning := _attack_elapsed < ATTACK_WARNING
-		_draw_half_arena_warning(danger, warning)
 
 
 func _guided_dart() -> Boomerang:
@@ -285,17 +307,15 @@ func _draw_anchor(center: Vector2, color: Color) -> void:
 	draw_rect(Rect2i(x - 1, y - 3, 2, 6), color.darkened(0.25), true)
 
 
-func _draw_pixel_slash(x: int, y: int, color: Color) -> void:
-	for step in 5:
-		draw_rect(Rect2i(x + step * 2, y + step * 2, 3, 2), color, true)
-
-
-func _draw_hit_marker(x: int, y: int) -> void:
-	# A gold, square burst makes a predicted chain hit unmistakable.
-	draw_rect(Rect2i(x - 6, y - 2, 13, 5), Color(0.26, 0.18, 0.13), true)
-	draw_rect(Rect2i(x - 2, y - 6, 5, 13), Color(0.26, 0.18, 0.13), true)
-	draw_rect(Rect2i(x - 4, y - 1, 9, 3), WARM_GOLD, true)
-	draw_rect(Rect2i(x - 1, y - 4, 3, 9), WARM_GOLD, true)
+func _draw_diamond_corners(canvas: CanvasItem, x: int, y: int, radius: int, color: Color, thickness: int) -> void:
+	for sign: int in [-1, 1]:
+		for offset in range(-2, 3):
+			var px := x + sign * (radius - absi(offset))
+			var py := y + offset
+			canvas.draw_rect(Rect2i(px, py, thickness, thickness), color, true)
+			py = y + sign * (radius - absi(offset))
+			px = x + offset
+			canvas.draw_rect(Rect2i(px, py, thickness, thickness), color, true)
 
 
 func _draw_half_arena_warning(danger: Rect2, warning: bool) -> void:
@@ -303,29 +323,52 @@ func _draw_half_arena_warning(danger: Rect2, warning: bool) -> void:
 	var top := int(danger.position.y)
 	var right := int(danger.end.x)
 	var bottom := int(danger.end.y)
-	var amber := WARM_GOLD
-	if warning:
-		# Sparse edge ticks and a narrow center stripe signal the coming sweep.
-		for y in range(top + 4, bottom, 16):
-			draw_rect(Rect2i(left, y, 4, 5), amber, true)
-			draw_rect(Rect2i(right - 4, y + 8, 4, 5), amber, true)
-		var mid_x := int(danger.get_center().x)
-		for y in range(top + 5, bottom, 12):
-			draw_rect(Rect2i(mid_x - 2, y, 4, 3), Color(0.55, 0.34, 0.21), true)
-	else:
-		# The full collision half remains visibly dangerous; the block edge shows sweep progress.
-		var progress := clampf((_attack_elapsed - ATTACK_WARNING) / ATTACK_DURATION, 0.0, 1.0)
-		var sweep_x := int(lerpf(float(left), float(right), progress)) if _attack_side == 0 else int(lerpf(float(right), float(left), progress))
-		for y in range(top, bottom, 8):
-			var offset := 0 if (y / 8) % 2 == 0 else 8
-			for x in range(left + offset, right, 16):
-				draw_rect(Rect2i(x, y, mini(8, right - x), 4), Color(0.48, 0.28, 0.19), true)
-		for y in range(top, bottom, 16):
-			draw_rect(Rect2i(sweep_x - 3, y, 6, 8), amber, true)
-	# Broken perimeter dashes frame the exact same half-arena collision region.
-	for x in range(left, right, 12):
-		draw_rect(Rect2i(x, top, 6, 2), amber, true)
-		draw_rect(Rect2i(x, bottom - 2, 6, 2), amber, true)
-	for y in range(top, bottom, 12):
-		draw_rect(Rect2i(left, y, 2, 6), amber, true)
-		draw_rect(Rect2i(right - 2, y, 2, 6), amber, true)
+	var amber := DANGER_EDGE
+	# A restrained block and a time-aligned sweep band replace the dense checker fill.
+	draw_rect(danger, Color(0.40, 0.17, 0.13, 0.22 if warning else 0.32), true)
+	var progress := clampf((_attack_elapsed - ATTACK_WARNING) / ATTACK_DURATION, 0.0, 1.0)
+	var sweep_start := float(left if _attack_side == 0 else right)
+	var sweep_end := float(right if _attack_side == 0 else left)
+	var sweep_x := lerpf(sweep_start, sweep_end, progress)
+	draw_rect(Rect2i(clampi(roundi(sweep_x) - 3, left + 1, right - 7), top + 2, 6, bottom - top - 4), Color(0.82, 0.34, 0.18, 0.35), true)
+	# The heavier border follows the shared edge of the two hit regions.
+	var left_width := 2 if _attack_side == 0 else 4
+	var right_width := 4 if _attack_side == 0 else 2
+	draw_rect(Rect2i(left, top, right - left, 2), amber, true)
+	draw_rect(Rect2i(left, bottom - 2, right - left, 2), amber, true)
+	draw_rect(Rect2i(left, top, left_width, bottom - top), amber, true)
+	draw_rect(Rect2i(right - right_width, top, right_width, bottom - top), amber, true)
+	# Draw inside the danger area, clear of the middle edge and the HUD.
+	var exit_direction := 1.0 if _attack_side == 0 else -1.0
+	for arrow_y: int in [top + 29, bottom - 22]:
+		var tip := Vector2(sweep_end - exit_direction * 8.0, arrow_y)
+		var base := tip - Vector2(exit_direction * 13.0, 0.0)
+		var chevron := PackedVector2Array([base + Vector2(0, -7), tip, base + Vector2(0, 7)])
+		draw_polyline(chevron, Color("#2a1c1d"), 5.0)
+		draw_polyline(chevron, amber, 2.0)
+
+
+func _draw_overlay_markers(canvas: CanvasItem) -> void:
+	var preview := _preview_chain()
+	if preview >= 0:
+		var dart := _guided_dart()
+		if is_instance_valid(dart) and is_instance_valid(player):
+			var start := to_local(dart.global_position + Boomerang.SPRITE_OFFSET)
+			var finish := to_local(player.global_position + Boomerang.SPRITE_OFFSET)
+			var crossing_y := _chain_crossing_y(start, finish, preview)
+			if crossing_y >= 0.0:
+				_draw_overlay_diamond(canvas, int(CHAIN_X[preview]), int(crossing_y))
+	if _cut_feedback_time > 0.0:
+		var elapsed := CUT_SPARK_DURATION - _cut_feedback_time
+		for index: int in range(4):
+			var point := _cut_feedback_position + Vector2.RIGHT.rotated(index * PI * 0.5 + PI * 0.25) * (3.0 + elapsed * 30.0)
+			var pixel := Vector2i(roundi(point.x), roundi(point.y))
+			canvas.draw_rect(Rect2i(pixel, Vector2i(2, 2)), MARKER_DARK, true)
+			canvas.draw_rect(Rect2i(pixel, Vector2i(1, 1)), MARKER_TEAL if index % 2 == 0 else WARM_GOLD, true)
+		for slash_step: int in range(5):
+			canvas.draw_rect(Rect2i(int(_cut_feedback_position.x) - 3 + slash_step * 2, int(_cut_feedback_position.y) - 3 + slash_step * 2, 3, 2), MARKER_TEAL, true)
+
+
+func _draw_overlay_diamond(canvas: CanvasItem, x: int, y: int) -> void:
+	_draw_diamond_corners(canvas, x, y, 7, MARKER_DARK, 3)
+	_draw_diamond_corners(canvas, x, y, 6, MARKER_TEAL, 1)
