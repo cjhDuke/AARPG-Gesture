@@ -21,6 +21,7 @@ var particles : ParticleProcessMaterial
 @onready var attack: State_Attack = $"../Attack"
 @onready var charge_hit_box: HitBox = %ChargeHitBox
 @onready var charge_spin_hit_box: HitBox = %ChargeSpinHitBox
+@onready var charge_spin_shape: CollisionShape2D = %ChargeSpinHitBox/CollisionShape2D
 @onready var audio_stream_player_2d: AudioStreamPlayer2D = $"../../Audio/AudioStreamPlayer2D"
 @onready var spin_effect_sprite_2d: Sprite2D = $"../../Sprite2D/SpinEffectSprite2D"
 @onready var spin_animation_player: AnimationPlayer = $"../../Sprite2D/SpinEffectSprite2D/AnimationPlayer"
@@ -54,6 +55,7 @@ func exit() -> void:
 	charge_hit_box.monitoring = false
 	charge_spin_hit_box.monitoring = false
 	spin_effect_sprite_2d.visible = false
+	spin_animation_player.stop()
 	gpu_particles_2d.emitting = false
 	pass
 
@@ -103,8 +105,10 @@ func charge_attack() -> void:
 	player.animation_player.play("charge_attack")
 	player.animation_player.seek(get_spin_frame())
 	play_audio( sfx_spin )
-	spin_effect_sprite_2d.visible = true
+	spin_effect_sprite_2d.global_position = charge_spin_shape.global_position
 	spin_animation_player.play("spin")
+	spin_animation_player.advance(0.0)
+	spin_effect_sprite_2d.visible = true
 	var _duration : float = player.animation_player.current_animation_length
 	if not instant or spin_invulnerable:
 		player.make_invulnerable(_duration)
@@ -147,7 +151,7 @@ func set_wide( scale_mult : float, knockback : float, damage_bonus : int ) -> vo
 		_base_damage = charge_spin_hit_box.damage
 		_base_known = true
 	var k := Vector2( scale_mult, scale_mult )
-	charge_spin_hit_box.get_node( "CollisionShape2D" ).scale = k
+	charge_spin_shape.scale = k
 	charge_spin_hit_box.knockback_mult = knockback
 	charge_spin_hit_box.damage = _base_damage + damage_bonus
 	spin_effect_sprite_2d.scale = _fx_base_scale * scale_mult

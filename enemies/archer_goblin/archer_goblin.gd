@@ -81,5 +81,40 @@ func shoot( dir : Vector2 ) -> void:
 func _draw_aim() -> void:
 	var from := to_local( muzzle() )
 	var to := to_local( _aim_end )
-	_marks.draw_line( from, to, Color( 1.0, 0.25, 0.2, 0.75 ), 1.0 )
-	_marks.draw_circle( to, 1.5, Color( 1.0, 0.45, 0.3, 0.9 ) )
+	var segments := _aim_dash_segments( from, to )
+	var color := Color( 1.0, 0.62, 0.28, 0.9 )
+	for segment in segments:
+		_marks.draw_line( segment[0], segment[1], color, 1.0 )
+	if not segments.is_empty():
+		var direction: Vector2 = ( to - from ).normalized()
+		var cap_center := to - direction * 1.0
+		var cap_side := direction.rotated( PI / 4.0 ) * 2.0
+		var cap_start := _clip_aim_cap_point( from, to, cap_center - cap_side )
+		var cap_end := _clip_aim_cap_point( from, to, cap_center + cap_side )
+		_marks.draw_line( cap_start, cap_end, color, 1.0 )
+
+
+static func _aim_dash_segments( from: Vector2, to: Vector2 ) -> Array[PackedVector2Array]:
+	var segments: Array[PackedVector2Array] = []
+	var offset := to - from
+	var length := offset.length()
+	if length <= 0.001:
+		return segments
+	var direction := offset / length
+	var start := 0.0
+	while start < length:
+		var finish := minf( start + 4.0, length )
+		segments.append( PackedVector2Array([ from + direction * start, from + direction * finish ]) )
+		start += 7.0
+	return segments
+
+
+static func _clip_aim_cap_point( from: Vector2, to: Vector2, point: Vector2 ) -> Vector2:
+	var offset := to - from
+	var length := offset.length()
+	if length <= 0.001:
+		return from
+	var direction := offset / length
+	var along := ( point - from ).dot( direction )
+	var clamped_along := clampf( along, 0.0, length )
+	return from + direction * clamped_along + point - ( from + direction * along )
