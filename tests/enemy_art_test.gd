@@ -48,7 +48,7 @@ func _run() -> void:
 	await _check_shield()
 	await _check_split()
 	await _check_bomb()
-	_check_wizard()
+	await _check_wizard()
 	await get_tree().create_timer(0.5).timeout
 	_spawner.clear()
 	await get_tree().process_frame
@@ -147,21 +147,17 @@ func _check_bomb() -> void:
 
 
 func _check_wizard() -> void:
-	var boss := WizardBoss.spawn(self, _spawner, null)
-	boss.set_process(false)
-	boss._update_visuals()
+	var boss := WizardBoss.spawn(self, null)
 	_check(boss._cloak.texture.resource_path.ends_with("/art_v2/boss_cloak_actions.png")
 		and boss._hand_l.texture.resource_path.ends_with("/art_v2/boss_hand.png"), "wizard uses separate authored layers")
-	_check(boss._cloak.frame == 0, "wizard enters on the entrance pose")
-	boss.phase = WizardBoss.Phase.SHIELD
-	boss._charging = true
-	boss._charge_left = boss.charge_time * 0.4
-	boss._update_visuals()
-	_check(boss._cloak.frame == 4 and boss._hand_l.frame == 2, "charging raises the authored casting hands")
-	boss._charging = false
-	boss.phase = WizardBoss.Phase.STUN
-	boss._fall_t = 1.0
-	boss._update_visuals()
-	_check(boss._cloak.frame == 6 and boss._hand_l.frame == 0, "shield break exposes the collapsed cloak and limp hands")
+	_check(boss.phase == WizardBoss.Phase.ENTER and boss.form_title() == "STONE", "wizard enters in the opening stone form")
+	var deadline := Time.get_ticks_msec() + 6000
+	while boss.current_form == null and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_check(boss.current_form != null and boss.current_form.visible, "stone challenge is rendered with the boss")
+	boss.debug_advance_form()
+	_check(boss.phase == WizardBoss.Phase.STUN and boss.vulnerable, "stone armor break produces the vulnerable presentation")
+	_check(boss.visible and boss.current_form.visible and boss.body_center() is Vector2,
+		"the broken-armor scene keeps the authored wizard and stone challenge visible")
 	boss.cleanup()
 	boss.queue_free()

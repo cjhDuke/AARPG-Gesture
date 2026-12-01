@@ -49,7 +49,7 @@ const STAGES : Array[Dictionary] = [
 		"name": "WIZARD HALL",
 		"type": "boss",
 		"enabled": true,
-		"tilemap": "res://tile_maps/survival_dungeon.tscn",
+		"tilemap": "res://tile_maps/campaign_wizard_hall.tscn",
 		"music": "res://levels/survival/boss.ogg",
 		"waves": [],
 	},

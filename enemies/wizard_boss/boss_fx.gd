@@ -29,29 +29,3 @@ func _play( k : float, time : float, tint : Color ) -> void:
 	var tween := create_tween()
 	tween.tween_property( _sprite, "frame", FRAMES - 1, time ).from( 0 )
 	tween.tween_callback( queue_free )
-
-
-## 地面阴影：跟着 Boss 的 x，固定在地面高度；Boss 离地越高阴影越小越淡
-class BossShadow extends Node2D:
-	const GROUND_Y_OFFSET : float = 28.0
-	var boss : Node2D
-	var ground_y : float = 0.0
-
-	func _ready() -> void:
-		z_index = 1
-		add_to_group( "boss_fx" )
-
-	func _process( _delta : float ) -> void:
-		if is_instance_valid( boss ):
-			global_position = Vector2( boss.global_position.x, ground_y + GROUND_Y_OFFSET )
-			visible = boss.visible
-			queue_redraw()
-
-	func _draw() -> void:
-		if not is_instance_valid( boss ):
-			return
-		var h := clampf( ( ground_y - boss.global_position.y ) / 30.0, 0.0, 1.0 )
-		var w := lerpf( 26.0, 20.0, h )
-		var a := lerpf( 0.35, 0.2, h ) * boss.modulate.a
-		draw_set_transform( Vector2.ZERO, 0.0, Vector2( 1.0, 0.35 ) )
-		draw_circle( Vector2.ZERO, w, Color( 0, 0, 0, a ) )

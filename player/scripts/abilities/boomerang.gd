@@ -23,6 +23,8 @@ var _heavy_scale : float = 1.0
 var direction : Vector2
 var speed : float = 0
 var state
+## 这一物理步开始时的镖体中心，供场景目标检查整段轨迹。
+var flight_start : Vector2
 ## GUIDED 状态的当前速度向量
 var velocity : Vector2 = Vector2.ZERO
 var _target : Vector2 = Vector2.ZERO
@@ -48,6 +50,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	flight_start = global_position + SPRITE_OFFSET
 	if state == State.THROW:
 		speed -= acceleration * delta
 		position += direction * speed * delta

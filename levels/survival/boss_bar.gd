@@ -10,8 +10,7 @@ const COL_BACK := DungeonTheme.BACKGROUND
 const COL_FULL := Color( "#b568a3" )
 const COL_HURT := DungeonTheme.TEXT
 const COL_EDGE := DungeonTheme.GOLD
-## 屏幕右下，底部状态行上方，错开左侧强化栏和巫师飞行区域。
-const HINT_RECT := Rect2( 72, 190, 234, 32 )
+const HINT_RECT := Rect2( -39, 15, 221, 14 )
 
 var round_idx : int = 0
 var seg_hp : int = 10
@@ -62,16 +61,14 @@ func _process( delta : float ) -> void:
 
 
 func _update_hint() -> void:
-	var show_hint := is_instance_valid( boss ) and boss.active and ( boss.shielded or boss.vulnerable )
+	var show_hint := is_instance_valid( boss ) and boss.active and boss.phase in [ WizardBoss.Phase.SHIELD, WizardBoss.Phase.STUN ]
 	if _hint.visible != show_hint:
 		_hint.visible = show_hint
 		queue_redraw()
 	if not show_hint:
 		return
-	if boss.shielded:
-		_hint.text = "BOOMERANG: KEEP ALL 4 FLAMES OUT\nFIST / HOLD L + ARROWS   |   %d/4 OUT" % boss.torches_out()
-	else:
-		_hint.text = "SHIELD DOWN! ATTACK THE WIZARD\n%dS LEFT" % ceili( boss.vulnerable_seconds_left() )
+	_name.text = boss.form_title()
+	_hint.text = boss.form_hint()
 
 
 func _draw() -> void:

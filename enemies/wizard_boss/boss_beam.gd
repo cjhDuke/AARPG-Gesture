@@ -22,14 +22,16 @@ var line_pos : float = 0.0
 var state : BeamState = BeamState.WARN
 ## 当前状态已持续的时间
 var t : float = 0.0
+var warning_time : float = WARN_TIME
 var hit_box : HitBox
 
 
 ## 在 parent 下生成一道光束
-static func spawn( parent : Node, is_horizontal : bool, pos : float ) -> BossBeam:
+static func spawn( parent : Node, is_horizontal : bool, pos : float, warn_seconds : float = WARN_TIME ) -> BossBeam:
 	var b := BossBeam.new()
 	b.horizontal = is_horizontal
 	b.line_pos = pos
+	b.warning_time = warn_seconds
 	b.add_to_group( "boss_fx" )
 	b.z_index = 6
 	parent.add_child( b )
@@ -41,11 +43,19 @@ func is_firing() -> bool:
 	return state == BeamState.FIRE
 
 
+func cancel() -> void:
+	state = BeamState.DONE
+	if is_instance_valid( hit_box ):
+		hit_box.set_deferred( "monitoring", false )
+	hide()
+	queue_free()
+
+
 func _process( delta : float ) -> void:
 	t += delta
 	match state:
 		BeamState.WARN:
-			if t >= WARN_TIME:
+			if t >= warning_time:
 				_begin_fire()
 		BeamState.FIRE:
 			if t >= FIRE_TIME:
@@ -59,6 +69,7 @@ func _begin_fire() -> void:
 	state = BeamState.FIRE
 	t = 0.0
 	hit_box = BeamHitBox.new()
+	hit_box.beam = self
 	hit_box.damage = 1
 	hit_box.collision_layer = 0
 	hit_box.collision_mask = PLAYER_HURT_LAYER
@@ -91,7 +102,7 @@ func _band() -> Rect2:
 func _draw() -> void:
 	var band := _band()
 	if state == BeamState.WARN:
-		var k := t / WARN_TIME
+		var k := t / warning_time
 		# 越接近发射闪得越快
 		var blink := 0.5 + 0.5 * sin( t * ( 10.0 + 22.0 * k ) )
 		draw_rect( band, Color( 1.0, 0.2, 0.3, 0.1 + 0.12 * blink + 0.08 * k ) )
@@ -140,7 +151,11 @@ func _dashed_edges( band : Rect2, col : Color ) -> void:
 
 ## 光束的判定：伤到主角一次后就关闭
 class BeamHitBox extends HitBox:
+	var beam : BossBeam
+
 	func _on_area_entered( a : Area2D ) -> void:
+		if beam.state != BeamState.FIRE:
+			return
 		super._on_area_entered( a )
 		if a is HurtBox:
 			set_deferred( "monitoring", false )

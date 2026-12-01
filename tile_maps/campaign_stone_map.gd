@@ -11,10 +11,11 @@ var _terrain: StoneWallLayout
 func _ready() -> void:
 	super._ready()
 	if layout == 2:
-		var inlay := Node2D.new()
-		inlay.z_index = 1
-		inlay.draw.connect( _draw_hall_inlay.bind( inlay ) )
-		add_child( inlay )
+		var paving := Node2D.new()
+		paving.name = "HallPaving"
+		paving.z_index = 1
+		paving.draw.connect( _draw_hall_floor.bind( paving ) )
+		add_child( paving )
 		return
 	_terrain = StoneWallLayout.new()
 	_terrain.z_index = 1
@@ -37,18 +38,36 @@ func route_target( start: Vector2, target: Vector2 ) -> Vector2:
 	return _terrain.route_target( start, target ) if is_instance_valid( _terrain ) else target
 
 
-func _draw_hall_inlay( canvas: Node2D ) -> void:
-	# 只用现有原尺寸地砖铺出低对比的环和四角底座，火把和攻击反馈由 Boss 驱动。
-	for y in range( 3, 16 ):
-		for x in range( 4, 28 ):
-			var pos := Vector2( x, y ) * PAVING
-			var delta := pos + PAVING * 0.5 - HandController.CENTER
-			var radius := ( delta * Vector2( 1.0, 1.45 ) ).length()
-			var in_ring := radius >= 53.0 and radius <= 68.0
-			var in_center := radius <= 48.0
-			var under_brazier := x in [ 6, 7, 24, 25 ] and y in [ 6, 7, 13, 14 ]
-			if not ( in_ring or in_center or under_brazier ):
-				continue
-			var tone := Color( 0.79, 0.69, 0.57 ) if in_ring or under_brazier else Color( 0.67, 0.64, 0.62 )
-			var tile := Vector2( float( ( x + y * 3 ) % 8 ) * 16.0, 0 )
-			canvas.draw_texture_rect_region( FLOOR_ATLAS, Rect2( pos, PAVING ), Rect2( tile, PAVING ), tone )
+func _draw_hall_floor( canvas: Node2D ) -> void:
+	# 中央铺成同一片冷灰石地。颜色层级和装饰集中在外圈，让战斗标记更易读。
+	var floor_stone := Color(0.78, 0.84, 0.88)
+	var border_stone := Color(0.57, 0.67, 0.76)
+	for y in range(18):
+		for x in range(1, 31):
+			var is_border := x <= 4 or x >= 27 or y <= 2 or y >= 15
+			var tone := border_stone if is_border else floor_stone
+			var variation := posmod(x * 5 + y * 3 + x * y, 8)
+			var tile := Vector2(float(variation) * PAVING.x, 0)
+			var pos := Vector2(x, y) * PAVING
+			canvas.draw_texture_rect_region(FLOOR_ATLAS, Rect2(pos, PAVING), Rect2(tile, PAVING), tone)
+
+	var inset := Color("#394753")
+	var trim := Color("#74828a")
+	var accent := Color("#98846d")
+	canvas.draw_rect(Rect2(78, 47, 356, 194), inset, false, 2.0)
+	canvas.draw_rect(Rect2(80, 49, 352, 190), trim, false, 1.0)
+	for x in [52, 460]:
+		canvas.draw_line(Vector2(x, 49), Vector2(x, 239), inset, 3.0)
+		canvas.draw_line(Vector2(x + 2, 49), Vector2(x + 2, 239), trim, 1.0)
+		for y in [82, 144, 206]:
+			var center := Vector2(x, y)
+			canvas.draw_rect(Rect2(center - Vector2(8, 8), Vector2(16, 16)), inset)
+			canvas.draw_rect(Rect2(center - Vector2(6, 6), Vector2(12, 12)), trim, false, 1.0)
+			canvas.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(0, -4), center + Vector2(4, 0),
+				center + Vector2(0, 4), center + Vector2(-4, 0),
+			]), accent)
+	# 入口门槛放在可走区下沿，保持正面进场的轴线。
+	canvas.draw_rect(Rect2(206, 246, 100, 8), inset)
+	canvas.draw_line(Vector2(208, 246), Vector2(304, 246), trim, 1.0)
+	canvas.draw_line(Vector2(226, 250), Vector2(286, 250), accent, 1.0)

@@ -365,6 +365,11 @@ func _update_hand_state( delta : float ) -> bool:
 		_hand_lost_time = 0.0
 	else:
 		_hand_lost_time += delta
+	return uses_hand_controls()
+
+
+## 当前有效输入与 HUD 提示使用同一套丢手宽限。
+func uses_hand_controls() -> bool:
 	var grace := guided_hand_grace if guided else hand_grace
 	return GestureInput.connected and GestureInput.calibrated 		and (GestureInput.hand_present or _hand_lost_time < grace)
 

@@ -813,7 +813,6 @@
     "shadow": "res://player/sprites/shadow.png",
     "destroy_smoke": "res://enemies/slime/destroy_smoke.png",
     "bomb_explosion": "res://enemies/bomb_slime/bomb.png",
-    "wizard_torches": "res://enemies/wizard_boss/torch.png",
     "wizard_fireball_and_burst": "res://enemies/wizard_boss/energy_explosion.png",
     "wizard_beam": "res://enemies/wizard_boss/energy_beam.png"
   }

@@ -9,6 +9,7 @@ const WAVE_DELAY : float = 2.0
 const CHEST_POS := HandController.CENTER + Vector2( 0, 36 )
 ## 切关后横幅显示的时间（秒），之后才开始第一波
 const STAGE_BANNER_TIME : float = 1.5
+const WIZARD_ENTRY_POS := Vector2( 256, 227 )
 
 ## 每局开始（含重开）时发出，练习场面板用它把强化开关重新施加
 signal run_started
@@ -47,6 +48,7 @@ var _practice_layout: Node2D
 var practice_encounter_name := ""
 var campaign_version := StageData.LEGACY_VERSION
 var campaign_preview := LevelManager.practice_mode and OS.get_cmdline_user_args().has( "--campaign-preview" )
+var wizard_trial: bool = LevelManager.practice_mode and OS.get_cmdline_user_args().has("--wizard-trial")
 ## 只在玩家可操作的正式流程累计时间；开场与强制切关横幅不计。
 var _run_clock_started := false
 var _stage_clock_held := false
@@ -84,6 +86,8 @@ func _ready() -> void:
 	hud.retry_pressed.connect( _on_retry_pressed )
 	hud.title_pressed.connect( _on_title_pressed )
 	var checkpoint := SaveManager.take_pending_checkpoint()
+	if wizard_trial:
+		checkpoint.clear()
 	if checkpoint.is_empty():
 		_start_run()
 	else:
@@ -108,9 +112,10 @@ func _free_level() -> void:
 func _start_run() -> void:
 	PlayerHud.show()
 	var legacy_check := OS.is_debug_build() and OS.get_cmdline_user_args().has("--legacy-campaign")
-	campaign_version = StageData.CURRENT_VERSION if campaign_preview or (not LevelManager.practice_mode and not legacy_check) else StageData.LEGACY_VERSION
+	campaign_version = StageData.CURRENT_VERSION if wizard_trial or campaign_preview or (not LevelManager.practice_mode and not legacy_check) else StageData.LEGACY_VERSION
+	var start_stage := stage_count() - 1 if wizard_trial else 0
 	var ruleset := StageData.ruleset(campaign_version)
-	RunStats.begin_run( false, 0, _milestones_before( stage_count() - 1 ) + 3, ruleset )
+	RunStats.begin_run( false, _milestones_before(start_stage), _milestones_before( stage_count() - 1 ) + 3, ruleset )
 	LeaderboardManager.begin_run(false, ruleset)
 	_run_clock_started = false
 	_stage_clock_held = false
@@ -130,12 +135,12 @@ func _start_run() -> void:
 	if _stage_changing:
 		SceneTransition.reset()
 	_stage_changing = false
-	_load_stage( 0 )
+	_load_stage(start_stage)
 	wave = 0
 	kills = 0
 	_ended = false
 	PlayerManager.reset_player()
-	_player.global_position = HandController.CENTER
+	_player.global_position = _stage_entry_position()
 	controller.enabled = true
 	controller.reset()
 	_update_status()
@@ -212,12 +217,16 @@ func _is_boss_stage() -> bool:
 	return _stage_data.get( "type", "waves" ) == "boss"
 
 
+func _stage_entry_position() -> Vector2:
+	return WIZARD_ENTRY_POS if _is_boss_stage() else HandController.CENTER
+
+
 ## Boss 关开场：巫师淡入登场（登场期间不攻击），血条显示
 func _begin_boss() -> void:
 	_clear_boss()
 	_wave_hurt = false
 	_capture_checkpoint()
-	_boss = WizardBoss.spawn( self, spawner, controller )
+	_boss = WizardBoss.spawn( self, controller )
 	_boss.hp_changed.connect( hud.set_boss_hp )
 	_boss.defeated.connect( _on_boss_defeated )
 	_boss.segment_cleared.connect(_on_boss_segment_cleared)
@@ -284,7 +293,7 @@ func _restore_checkpoint(data: Dictionary) -> void:
 		controller.set_upgrade_level(id, int(data["upgrades"][id]))
 	_player.hp = int(data["hp"])
 	_player.update_hp(0)
-	_player.global_position = HandController.CENTER
+	_player.global_position = _stage_entry_position()
 	controller.psi = float(data["psi"])
 	controller.add_psi(0.0)
 	controller.enabled = true
@@ -312,7 +321,7 @@ func _on_boss_segment_cleared(segment: int) -> void:
 		RunStats.set_timing_active(false)
 
 
-## 清掉 Boss 和它创建的一切（巫师、火把、光束、特效、血条；小怪和投射物由 spawner.clear() 清）。可重复调用
+## 清掉巫师、形态攻击、特效和血条。可重复调用。
 func _clear_boss() -> void:
 	if is_instance_valid( _boss ):
 		_boss.cleanup()
@@ -493,7 +502,7 @@ func _advance_stage_flow() -> void:
 	_load_stage( stage + 1 )
 	wave = 0
 	_player.velocity = Vector2.ZERO
-	_player.global_position = HandController.CENTER
+	_player.global_position = _stage_entry_position()
 	_update_status()
 	await SceneTransition.fade_in()
 	if id != _run_id or _ended or not is_inside_tree():
@@ -528,7 +537,7 @@ func debug_goto_stage( n : int ) -> void:
 	wave = 0
 	_wave_hurt = false
 	_player.velocity = Vector2.ZERO
-	_player.global_position = HandController.CENTER
+	_player.global_position = _stage_entry_position()
 	controller.enabled = true
 	_update_status()
 	hud.show_banner( "STAGE %d - %s" % [ stage + 1, _stage_data["name"] ] )
@@ -565,8 +574,7 @@ func debug_clear_wave() -> void:
 	RunStats.begin_run( true, _milestones_before( stage ) + maxi( wave - 1, 0 ), _milestones_before( stage_count() - 1 ) + 3, StageData.ruleset(campaign_version) )
 	LeaderboardManager.begin_run(true)
 	if is_instance_valid( _boss ):
-		# Boss 关：K = 立即碎盾进入破绽阶段
-		_boss.debug_break_shield()
+		_boss.debug_advance_form()
 		return
 	spawner.debug_clear_wave()
 
@@ -577,6 +585,14 @@ func _unhandled_input( event : InputEvent ) -> void:
 		if key == KEY_Q or key == KEY_E:
 			use_bag_item( Pickup.Kind.APPLE if key == KEY_Q else Pickup.Kind.POTION )
 			get_viewport().set_input_as_handled()
+
+
+func _input(event: InputEvent) -> void:
+	if not wizard_trial or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+	if key in [KEY_N, KEY_F6, KEY_F7, KEY_F8]:
+		get_viewport().set_input_as_handled()
 
 
 func use_bag_item( kind : int ) -> bool:
