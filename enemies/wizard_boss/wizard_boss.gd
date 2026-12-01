@@ -25,6 +25,7 @@ const FORM_SCRIPTS := [
 ]
 const DEATH_TIME := 1.5
 const DEATH_BIG_BOOM := 1.1
+const CORE_HIT_FLASH_TIME := 0.42
 
 @export_category("Health")
 @export var segment_hp: int = 10
@@ -41,6 +42,7 @@ var _enter_left := 0.0
 var _anim_t := 0.0
 var _fall_t := 1.0
 var _flash_left := 0.0
+var _core_hit_flash_left: float = 0.0
 var _dying_t := 0.0
 var _small_boom_t := 0.0
 var _boomed := false
@@ -139,12 +141,14 @@ func total_hp() -> int:
 
 func freeze() -> void:
 	active = false
+	_core_hit_flash_left = 0.0
 	if is_instance_valid(current_form):
 		current_form.stop()
 
 
 func cleanup() -> void:
 	active = false
+	_core_hit_flash_left = 0.0
 	phase = Phase.DEAD
 	_discard_form()
 	if is_inside_tree():
@@ -161,10 +165,16 @@ func debug_advance_form() -> void:
 
 func on_fireball_hit() -> void:
 	if active and current_form is WizardCoreForm:
+		var hp_before := seg_hp
 		current_form.fireball_returned()
+		if seg_hp < hp_before:
+			_core_hit_flash_left = CORE_HIT_FLASH_TIME
+			_over.queue_redraw()
 
 
 func _begin_transition() -> void:
+	_core_hit_flash_left = 0.0
+	_over.z_index = 2 if round_idx == 2 else 0
 	phase = Phase.ENTER
 	_enter_left = FORM_CHANGE_TIME
 	position = FORM_POSITIONS[round_idx]
@@ -252,6 +262,7 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	_anim_t += delta
 	_flash_left = maxf(_flash_left - delta, 0.0)
+	_core_hit_flash_left = maxf(_core_hit_flash_left - delta, 0.0)
 	if active and phase == Phase.ENTER:
 		_enter_left -= delta
 		if _enter_left <= 0.0:
@@ -326,6 +337,19 @@ func _update_form_pose() -> void:
 
 
 func _draw_over() -> void:
+	if _core_hit_flash_left > 0.0:
+		var life := _core_hit_flash_left / CORE_HIT_FLASH_TIME
+		var intensity := sqrt(life)
+		var radius := roundf(8.0 + (1.0 - life) * 7.0)
+		var center := Vector2(0.0, 4.0)
+		var top := center - Vector2(0, radius)
+		var diamond := PackedVector2Array([top, center + Vector2(radius, 0), center + Vector2(0, radius), center - Vector2(radius, 0), top])
+		_over.draw_polyline(diamond, Color(0.07, 0.20, 0.31, intensity), 4.0)
+		_over.draw_polyline(diamond, Color(0.62, 0.94, 1.0, intensity), 2.0)
+		_over.draw_rect(Rect2(center - Vector2(2, 2), Vector2(4, 4)), Color(1.0, 0.93, 0.65, intensity))
+		if phase == Phase.DYING:
+			_over.draw_rect(Rect2(center + Vector2(-radius, -radius), Vector2(3, 2)), Color(1.0, 0.88, 0.48, intensity))
+			_over.draw_rect(Rect2(center + Vector2(radius - 3, radius - 2), Vector2(3, 2)), Color(1.0, 0.88, 0.48, intensity))
 	if current_form is WizardCoreForm and current_form.is_casting():
 		for hand in [_hand_l, _hand_r]:
 			var hand_position: Vector2 = hand.position

@@ -11,7 +11,7 @@ const WARN_TIME : float = 1.0
 const FIRE_TIME : float = 0.6
 ## 光束宽度（像素）
 const WIDTH : float = 22.0
-## 光束覆盖的范围（世界坐标）：比可见地板（x 16..496、y 9..279）两头各多出一截
+## 光束沿战场本地坐标覆盖固定范围，比可见地板（x 16..496、y 9..279）两头各多出一截
 const SPAN_MIN := Vector2( -16, -16 )
 const SPAN_MAX := Vector2( 528, 304 )
 const PLAYER_HURT_LAYER : int = 2
@@ -35,7 +35,6 @@ static func spawn( parent : Node, is_horizontal : bool, pos : float, warn_second
 	b.add_to_group( "boss_fx" )
 	b.z_index = 6
 	parent.add_child( b )
-	b.global_position = Vector2.ZERO
 	return b
 
 
@@ -74,14 +73,11 @@ func _begin_fire() -> void:
 	hit_box.collision_layer = 0
 	hit_box.collision_mask = PLAYER_HURT_LAYER
 	hit_box.monitorable = false
+	var band := _band()
 	var shape := CollisionShape2D.new()
 	var rect := RectangleShape2D.new()
-	if horizontal:
-		rect.size = Vector2( SPAN_MAX.x - SPAN_MIN.x, WIDTH )
-		shape.position = Vector2( ( SPAN_MAX.x + SPAN_MIN.x ) * 0.5, line_pos )
-	else:
-		rect.size = Vector2( WIDTH, SPAN_MAX.y - SPAN_MIN.y )
-		shape.position = Vector2( line_pos, ( SPAN_MAX.y + SPAN_MIN.y ) * 0.5 )
+	rect.size = band.size
+	shape.position = band.get_center()
 	shape.shape = rect
 	hit_box.add_child( shape )
 	add_child( hit_box )
@@ -106,25 +102,28 @@ func _draw() -> void:
 		# 越接近发射闪得越快
 		var blink := 0.5 + 0.5 * sin( t * ( 10.0 + 22.0 * k ) )
 		draw_rect( band, Color( 1.0, 0.2, 0.3, 0.1 + 0.12 * blink + 0.08 * k ) )
-		_dashed_edges( band, Color( 1.0, 0.35, 0.35, 0.55 + 0.4 * blink ) )
-		# 中心细线
+		var edge_col := Color( 1.0, 0.3, 0.22, 0.82 + 0.18 * blink )
+		_dashed_edges( band, edge_col )
+		# 轴向中心线提供明确瞄准位置，低透明度避免预警时遮住玩家。
 		if horizontal:
-			draw_line( Vector2( band.position.x, line_pos ), Vector2( band.end.x, line_pos ), Color( 1.0, 0.6, 0.6, 0.35 ), 1.0 )
+			draw_line( Vector2( band.position.x, line_pos ), Vector2( band.end.x, line_pos ), Color( 1.0, 0.82, 0.46, 0.68 ), 1.0 )
 		else:
-			draw_line( Vector2( line_pos, band.position.y ), Vector2( line_pos, band.end.y ), Color( 1.0, 0.6, 0.6, 0.35 ), 1.0 )
+			draw_line( Vector2( line_pos, band.position.y ), Vector2( line_pos, band.end.y ), Color( 1.0, 0.82, 0.46, 0.68 ), 1.0 )
 	elif state == BeamState.FIRE:
 		var fade := clampf( ( FIRE_TIME - t ) / 0.15, 0.0, 1.0 )
-		var jitter := 1.0 + 0.08 * sin( t * 90.0 )
 		var col := Color( 1, 1, 1, fade )
 		var span := band.size.x if horizontal else band.size.y
-		var n := int( ceil( span / 32.0 ) )
-		for i in n:
-			if horizontal:
-				var r := Rect2( band.position.x + i * 32.0, line_pos - WIDTH * 0.5 * jitter, 32.0, WIDTH * jitter )
-				draw_texture_rect_region( TEXTURE, r, Rect2( 0, 0, 32, 16 ), col )
-			else:
-				var r := Rect2( line_pos - WIDTH * 0.5 * jitter, band.position.y + i * 32.0, WIDTH * jitter, 32.0 )
-				draw_texture_rect_region( TEXTURE, r, Rect2( 0, 0, 32, 16 ), col, true )
+		var width := band.size.y if horizontal else band.size.x
+		var start := Vector2( band.position.x, band.get_center().y ) if horizontal else Vector2( band.get_center().x, band.position.y )
+		# 先沿本地 X 轴平铺，再绕预警中心线旋转，横纵发射都保持相同的宽度。
+		draw_set_transform( start, 0.0 if horizontal else PI * 0.5 )
+		var drawn := 0.0
+		while drawn < span:
+			var tile_span := minf( 32.0, span - drawn )
+			var tile := Rect2( drawn, -width * 0.5, tile_span, width )
+			draw_texture_rect_region( TEXTURE, tile, Rect2( 0, 0, tile_span, 16 ), col )
+			drawn += tile_span
+		draw_set_transform( Vector2.ZERO )
 		# 白色高亮芯
 		if horizontal:
 			draw_line( Vector2( band.position.x, line_pos ), Vector2( band.end.x, line_pos ), Color( 1, 0.9, 1, 0.8 * fade ), 3.0 )

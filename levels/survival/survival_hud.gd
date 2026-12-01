@@ -34,9 +34,9 @@ var _item_buttons : Dictionary = {}
 var _leaderboard: LeaderboardPanel
 var _ranking_badge: Label
 var _result_snapshot: Dictionary = {}
-## Boss 血条（只在 Boss 关存在）：左上角位置在手势提示框正下方，居中偏右给左边的名字留位置
+## Boss 血条（只在 Boss 关存在）
 var _boss_bar : BossBar
-const BOSS_BAR_POS := Vector2( 168, 27 )
+const BOSS_BAR_POS := Vector2( 8, 5 )
 
 
 func _ready() -> void:

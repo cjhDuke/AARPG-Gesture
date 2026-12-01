@@ -84,15 +84,17 @@ func inspect_boomerang( dart: Boomerang ) -> void:
 
 
 func hint( hand_mode: bool ) -> String:
-	var instruction := "STEP OFF THE MARKED LINE"
-	if _state == CastState.WINDUP:
-		instruction = "FIREBALL PATH LOCKED"
-	if _state == CastState.ORB:
-		if is_instance_valid( _orb ) and _orb.reflected:
-			instruction = "BLUE FIRE RETURNING"
-		else:
-			instruction = "FIST: GUIDE THE DART INTO THE FIREBALL" if hand_mode else "HOLD L + ARROWS TO DEFLECT"
-	return "%s   %d/2" % [ instruction, core_hits ]
+	match _state:
+		CastState.BEAMS:
+			return "DODGE BEAM"
+		CastState.WINDUP:
+			return "FIRE INCOMING"
+		CastState.ORB:
+			if is_instance_valid( _orb ) and _orb.reflected:
+				return "FIRE RETURNING"
+			return "FIST TO DEFLECT" if hand_mode else "HOLD L + ARROWS"
+		_:
+			return "DODGE BEAM"
 
 
 func stop() -> void:
@@ -193,6 +195,7 @@ func _launch_orb() -> void:
 	_orb = EnemyProjectile.fire( CoreFireball, get_parent(), spawn_position, direction ) as CoreFireball
 	_orb.boss = boss
 	_orb.z_index = 4
+	_orb.rotation = direction.angle()
 	_state = CastState.ORB
 	_timer = 0.0
 
@@ -298,27 +301,38 @@ class CoreFireball extends EnemyProjectile:
 
 	func _draw() -> void:
 		var blue := reflected
-		var outline := Color( 0.10, 0.12, 0.25 ) if blue else Color( 0.28, 0.08, 0.04 )
-		var flame := Color( 0.22, 0.48, 1.0 ) if blue else Color( 0.92, 0.20, 0.05 )
-		var light := Color( 0.55, 0.88, 1.0 ) if blue else Color( 1.0, 0.58, 0.12 )
-		var white := Color( 0.92, 1.0, 1.0 ) if blue else Color( 1.0, 0.91, 0.52 )
-		var silhouette := PackedVector2Array( [
-			Vector2( -1, -9 ), Vector2( 2, -9 ), Vector2( 2, -6 ), Vector2( 5, -6 ),
-			Vector2( 5, -3 ), Vector2( 8, -3 ), Vector2( 8, 3 ), Vector2( 5, 3 ),
-			Vector2( 5, 6 ), Vector2( 2, 6 ), Vector2( 2, 9 ), Vector2( -3, 9 ),
-			Vector2( -3, 6 ), Vector2( -6, 6 ), Vector2( -6, 3 ), Vector2( -9, 3 ),
-			Vector2( -9, -2 ), Vector2( -6, -2 ), Vector2( -6, -5 ), Vector2( -3, -5 ), Vector2( -3, -8 ), Vector2( -1, -8 )
-		] )
-		draw_colored_polygon( silhouette, outline )
-		var inset := PackedVector2Array( [
-			Vector2( -1, -7 ), Vector2( 1, -7 ), Vector2( 1, -4 ), Vector2( 4, -4 ),
-			Vector2( 4, -1 ), Vector2( 6, -1 ), Vector2( 6, 2 ), Vector2( 3, 2 ),
-			Vector2( 3, 5 ), Vector2( 0, 5 ), Vector2( 0, 7 ), Vector2( -2, 7 ),
-			Vector2( -2, 4 ), Vector2( -5, 4 ), Vector2( -5, 1 ), Vector2( -7, 1 ),
-			Vector2( -7, -1 ), Vector2( -4, -1 ), Vector2( -4, -4 ), Vector2( -1, -4 )
-		] )
-		draw_colored_polygon( inset, flame )
-		draw_rect( Rect2( -2, -3, 4, 5 ), light )
-		draw_rect( Rect2( -1, -2, 2, 3 ), white )
-		draw_rect( Rect2( -5, -7, 2, 2 ), flame )
-		draw_rect( Rect2( 4, 5, 2, 2 ), light )
+		if blue:
+			# 尖头朝当前速度方向（本地 +X）；三根短箭羽明确表示返程。
+			var outline := Color( 0.05, 0.10, 0.25 )
+			var body := Color( 0.18, 0.42, 0.96 )
+			draw_colored_polygon( PackedVector2Array( [
+				Vector2( 9, 0 ), Vector2( 3, -3 ), Vector2( 1, -6 ), Vector2( -3, -6 ),
+				Vector2( -3, -3 ), Vector2( -8, -3 ), Vector2( -8, 3 ), Vector2( -3, 3 ),
+				Vector2( -3, 6 ), Vector2( 1, 6 ), Vector2( 3, 3 )
+			] ), outline )
+			draw_colored_polygon( PackedVector2Array( [
+				Vector2( 6, 0 ), Vector2( 2, -2 ), Vector2( 0, -4 ), Vector2( -2, -4 ),
+				Vector2( -2, -1 ), Vector2( -6, -1 ), Vector2( -6, 1 ), Vector2( -2, 1 ),
+				Vector2( -2, 4 ), Vector2( 0, 4 ), Vector2( 2, 2 )
+			] ), body )
+			draw_rect( Rect2( -8, -6, 3, 1 ), Color( 0.55, 0.88, 1.0 ) )
+			draw_rect( Rect2( -10, -2, 3, 1 ), Color( 0.55, 0.88, 1.0 ) )
+			draw_rect( Rect2( -8, 5, 3, 1 ), Color( 0.55, 0.88, 1.0 ) )
+			draw_rect( Rect2( 0, -1, 4, 2 ), Color( 0.92, 1.0, 1.0 ) )
+		else:
+			# 来球是朝外发散的暖色尖焰，带深色像素暗边。
+			var outline := Color( 0.25, 0.055, 0.025 )
+			var flame := Color( 0.93, 0.20, 0.045 )
+			draw_colored_polygon( PackedVector2Array( [
+				Vector2( 10, 0 ), Vector2( 5, -3 ), Vector2( 5, -7 ), Vector2( 2, -5 ),
+				Vector2( 0, -9 ), Vector2( -2, -5 ), Vector2( -6, -6 ), Vector2( -5, -2 ),
+				Vector2( -9, 0 ), Vector2( -5, 2 ), Vector2( -6, 6 ), Vector2( -2, 5 ),
+				Vector2( 0, 9 ), Vector2( 2, 5 ), Vector2( 5, 7 ), Vector2( 5, 3 )
+			] ), outline )
+			draw_colored_polygon( PackedVector2Array( [
+				Vector2( 7, 0 ), Vector2( 3, -2 ), Vector2( 2, -5 ), Vector2( 0, -3 ),
+				Vector2( -2, -6 ), Vector2( -3, -2 ), Vector2( -6, 0 ), Vector2( -3, 2 ),
+				Vector2( -2, 5 ), Vector2( 0, 3 ), Vector2( 2, 5 ), Vector2( 3, 2 )
+			] ), flame )
+			draw_rect( Rect2( -1, -2, 5, 4 ), Color( 1.0, 0.58, 0.10 ) )
+			draw_rect( Rect2( 1, -1, 3, 2 ), Color( 1.0, 0.91, 0.52 ) )
