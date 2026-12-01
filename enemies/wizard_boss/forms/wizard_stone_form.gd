@@ -13,9 +13,11 @@ const SLAM_RADIUS := 37.0
 const FIST_RADIUS := 30.0
 const FIST_INTERVAL := 3.8
 const FIST_WARNING := 0.78
+const ARMOR_REVEAL_TIME := 0.6
 const STONE_COLOR := Color("#56515a")
 const CRACK_COLOR := Color("#d8f4ee")
 const WARN_COLOR := Color("#f5b85b")
+const REVEAL_COLOR := Color("#a8eee3")
 const SND_SLAM: AudioStream = preload("res://enemies/wizard_boss/boss_destroy.wav")
 const SND_CRACK: AudioStream = preload("res://enemies/wizard_boss/boss_hurt.wav")
 
@@ -29,6 +31,7 @@ var _lock_left := 0.0
 var _target := SLAB_CENTER
 var _warning_pulse := 0.0
 var _slam_flash := 0.0
+var _armor_reveal_left := 0.0
 var _fist_clock := 2.4
 var _fist_windup := 0.0
 var _fist_side := -1.0
@@ -51,6 +54,7 @@ func begin() -> void:
 	_target = SLAB_CENTER
 	_warning_pulse = 0.0
 	_slam_flash = 0.0
+	_armor_reveal_left = 0.0
 	_fist_clock = 2.4
 	_fist_windup = 0.0
 	_fist_side = -1.0
@@ -63,6 +67,7 @@ func step(delta: float) -> void:
 		return
 	_warning_pulse += delta
 	_slam_flash = maxf(_slam_flash - delta, 0.0)
+	_armor_reveal_left = maxf(_armor_reveal_left - delta, 0.0)
 	_fist_flash = maxf(_fist_flash - delta, 0.0)
 	if stone_cracked:
 		_step_fist(delta)
@@ -115,9 +120,8 @@ func _resolve_slam() -> void:
 	var body_center := player.global_position + PLAYER_BODY_OFFSET
 	if body_center.distance_to(center) <= SLAM_RADIUS + PLAYER_RADIUS:
 		hurt_player_from(center)
-	if not stone_cracked and _target.distance_to(SLAB_CENTER) <= 1.0:
-		stone_cracked = true
-		armor_opened.emit()
+	if not stone_cracked and _slam_targets_slab():
+		_open_armor()
 		_fist_clock = 2.0
 	else:
 		_attack_clock = SLAM_INTERVAL
@@ -157,13 +161,23 @@ func _player_on_slab() -> bool:
 	return absf(p.x - SLAB_CENTER.x) <= SLAB_SIZE.x * 0.5 and absf(p.y - SLAB_CENTER.y) <= SLAB_SIZE.y * 0.5
 
 
+func _slam_targets_slab() -> bool:
+	return _target.distance_to(SLAB_CENTER) <= 1.0
+
+
+func _open_armor() -> void:
+	stone_cracked = true
+	_armor_reveal_left = ARMOR_REVEAL_TIME
+	armor_opened.emit()
+
+
 func inspect_boomerang(_dart: Boomerang) -> void:
 	pass
 
 
 func hint(hand_mode: bool) -> String:
 	if not stone_cracked:
-		if _locked and _target.distance_to(SLAB_CENTER) <= 1.0:
+		if _locked and _slam_targets_slab():
 			return "MOVE OFF THE CIRCLE"
 		if _tracking:
 			return "STEP ON THE CRACKED STONE" if hand_mode else "MOVE ONTO THE CRACKED STONE"
@@ -175,20 +189,24 @@ func stop() -> void:
 	super.stop()
 	_locked = false
 	_fist_windup = 0.0
+	_armor_reveal_left = 0.0
 
 
 func debug_advance() -> void:
 	if not running or stone_cracked:
 		return
-	stone_cracked = true
 	_locked = false
 	_fist_windup = 0.0
-	armor_opened.emit()
+	_open_armor()
 	queue_redraw()
 
 
 func _draw() -> void:
 	_draw_slab()
+	if stone_cracked:
+		_draw_melee_vulnerable()
+	if _armor_reveal_left > 0.0:
+		_draw_armor_reveal()
 	if _slam_flash > 0.0:
 		var flash_alpha := _slam_flash / 0.42
 		_draw_pixel_ring(_target, 44.0 * (1.0 - flash_alpha * 0.28), Color(WARN_COLOR, flash_alpha), 4.0)
@@ -205,8 +223,9 @@ func _draw_slab() -> void:
 	draw_rect(Rect2(rect.position + Vector2(3, 3), rect.size - Vector2(6, 6)), Color("#625e63"))
 	draw_rect(Rect2(rect.position + Vector2(4, 3), Vector2(rect.size.x - 8, 3)), Color("#aaa099", 0.68))
 	# 规则的像素裂纹既能作为目标轮廓，也能在锁定时高亮。
-	var c := CRACK_COLOR if _locked or stone_cracked else Color("#3a3942")
-	var a := 0.92 if _locked or stone_cracked else 0.72
+	var slab_lock := _locked and _slam_targets_slab()
+	var c := CRACK_COLOR if slab_lock or stone_cracked else Color("#3a3942")
+	var a := 0.92 if slab_lock or stone_cracked else 0.72
 	draw_line(SLAB_CENTER + Vector2(-25, -12), SLAB_CENTER + Vector2(-13, -3), Color(c, a), 2.0)
 	draw_line(SLAB_CENTER + Vector2(-13, -3), SLAB_CENTER + Vector2(-22, 10), Color(c, a), 2.0)
 	draw_line(SLAB_CENTER + Vector2(-13, -3), SLAB_CENTER + Vector2(-3, 8), Color(c, a), 2.0)
@@ -216,6 +235,8 @@ func _draw_slab() -> void:
 		draw_line(SLAB_CENTER + Vector2(-31, 4), SLAB_CENTER + Vector2(-22, 8), Color("#272832"), 3.0)
 		draw_line(SLAB_CENTER + Vector2(3, 12), SLAB_CENTER + Vector2(13, 15), Color("#272832"), 3.0)
 		return
+	if slab_lock:
+		_draw_slab_escape_arrows(rect)
 	var corners := rect.grow(7.0)
 	var border := Color(WARN_COLOR, 0.42 + 0.17 * sin(_warning_pulse * 2.3))
 	for x: float in [corners.position.x, corners.end.x - 2.0]:
@@ -240,10 +261,75 @@ func _draw_slam_warning() -> void:
 			var t1 := minf(t0 + 0.055, 1.0)
 			draw_line(body.lerp(marker, t0).round(), body.lerp(marker, t1).round(), Color(WARN_COLOR, 0.8), 2.0)
 		_draw_hand(marker, 0.78, WARN_COLOR)
+		_draw_segmented_ring(marker, SLAM_RADIUS, WARN_COLOR, 12, 3.0)
 	else:
 		var edge := Color("#fff0b0") if sin(_warning_pulse * 8.0) >= 0.0 else WARN_COLOR
 		_draw_pixel_ring(marker, SLAM_RADIUS, edge, 4.0)
+		_draw_lock_ticks(marker)
 		_draw_hand(marker, 0.95, Color("#fff0b0"))
+
+
+func _draw_segmented_ring(center: Vector2, radius: float, color: Color, count: int, size: float) -> void:
+	for i in count:
+		var start_angle := TAU * float(i) / count + 0.06
+		var end_angle := TAU * (float(i) + 0.68) / count
+		var start := (center + Vector2.from_angle(start_angle) * radius).round()
+		var finish := (center + Vector2.from_angle(end_angle) * radius).round()
+		draw_line(start, finish, color, size)
+
+
+func _draw_lock_ticks(center: Vector2) -> void:
+	var progress := clampf(_lock_left / LOCK_TIME, 0.0, 1.0)
+	var count := 24
+	var remaining := ceili(progress * count)
+	for i in count:
+		var angle := -PI * 0.5 + TAU * float(i) / count
+		var direction := Vector2.from_angle(angle)
+		var length := 6.0
+		var start := (center + direction * (SLAM_RADIUS + 1.0)).round()
+		var finish := (center + direction * (SLAM_RADIUS + length)).round()
+		draw_line(start, finish, Color("#514a48"), 2.0)
+		if i < remaining:
+			draw_line(start, finish, WARN_COLOR, 2.0)
+
+
+func _draw_slab_escape_arrows(rect: Rect2) -> void:
+	var color := Color("#fff0b0")
+	var y := rect.get_center().y
+	for side: float in [-1.0, 1.0]:
+		var start := Vector2(rect.get_center().x + side * (rect.size.x * 0.5 + 5.0), y)
+		var tip := start + Vector2(side * 10.0, 0.0)
+		draw_line(start, tip, color, 3.0)
+		draw_line(tip, tip + Vector2(-side * 5.0, -4.0), color, 3.0)
+		draw_line(tip, tip + Vector2(-side * 5.0, 4.0), color, 3.0)
+
+
+func _draw_melee_vulnerable() -> void:
+	var center := BOSS_CENTER + Vector2(0, 25)
+	var color := REVEAL_COLOR
+	for i in 4:
+		var angle := PI * 0.25 + TAU * float(i) / 4.0
+		var point := (center + Vector2.from_angle(angle) * 32.0).round()
+		draw_rect(Rect2(point - Vector2.ONE * 2.0, Vector2(4, 4)), color)
+	for side: float in [-1.0, 1.0]:
+		var x: float = center.x + side * 24.0
+		draw_line(Vector2(x, center.y - 5).round(), Vector2(x - side * 5, center.y - 5).round(), color, 2.0)
+		draw_line(Vector2(x, center.y - 5).round(), Vector2(x, center.y + 5).round(), color, 2.0)
+		draw_line(Vector2(x, center.y + 5).round(), Vector2(x - side * 5, center.y + 5).round(), color, 2.0)
+
+
+func _draw_armor_reveal() -> void:
+	var progress := 1.0 - _armor_reveal_left / ARMOR_REVEAL_TIME
+	var radius := 30.0 + progress * 34.0
+	var color := Color(REVEAL_COLOR, 1.0 - progress * 0.65)
+	for i in 8:
+		var angle := TAU * float(i) / 8.0
+		var direction := Vector2.from_angle(angle)
+		var start := (BOSS_CENTER + direction * radius * 0.55).round()
+		var bend := (BOSS_CENTER + direction * radius * 0.78 + direction.orthogonal() * 4.0).round()
+		var finish := (BOSS_CENTER + direction * radius).round()
+		draw_line(start, bend, color, 2.0)
+		draw_line(bend, finish, color, 2.0)
 
 
 func _draw_pixel_ring(center: Vector2, radius: float, color: Color, pixel_size: float) -> void:
