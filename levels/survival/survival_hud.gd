@@ -34,9 +34,9 @@ var _item_buttons : Dictionary = {}
 var _leaderboard: LeaderboardPanel
 var _ranking_badge: Label
 var _result_snapshot: Dictionary = {}
-## Boss 血条（只在 Boss 关存在）
+## Boss 血条位于顶部提示下方，避开左侧的完整摄像头面板。
 var _boss_bar : BossBar
-const BOSS_BAR_POS := Vector2( 8, 5 )
+const BOSS_BAR_POS := Vector2( 165, 29 )
 
 
 func _ready() -> void:
