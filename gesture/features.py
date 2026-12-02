@@ -27,6 +27,7 @@ class HandFeatures:
     solidity: float = 0.0          # 实心度：手掌部分（去掉小臂）面积 ÷ 其凸包面积
     bbox: tuple = None
     edge: bool = False             # 掩膜贴到操作框左 / 右 / 上边界（形状被裁掉，不可信）
+    confident_fist: bool = False
 
 
 def largest_contour(mask):
@@ -232,7 +233,9 @@ def extract(mask, cfg):
     # 这时"握拳"的结论不可信（光标移到房间顶部时指尖就会出框），改成 between 保持原状态
     if gesture == "fist" and pts[j][1] <= fcfg.get("clip_margin", 3):
         gesture = "between"
+    confident_fist = (gesture == "fist" and not edge and ratio < fcfg["fist_max_ratio"]
+                      and solidity >= fcfg.get("fist_fast_min_solidity", 0.93))
     return HandFeatures(gesture, contour, cv2.convexHull(contour),
                         (float(center[0]), float(center[1])), radius,
                         (int(pts[j][0]), int(pts[j][1])), arm, ratio, solidity, cv2.boundingRect(contour),
-                        edge)
+                        edge, confident_fist)

@@ -6,7 +6,7 @@ class GestureDebouncer:
 
     手贴着操作框边界（edge=True，手形被裁掉）时，从 fist 切走需要的帧数更多
     （fist_release_frames_edge）：手伸远了被裁成别的形状时不至于马上"脱手"，
-    但真的张开并保持一会儿仍然能松开。握拳的判定不受贴边影响。
+    但真的张开并保持一会儿仍然能松开。框内连续两个高置信握拳可以提前确认。
 
     原始判定为 "between"（张开度落在两个阈值之间）时保持当前状态，这就是双阈值滞回；
     当前没有手时，between 先按张开处理。
@@ -19,8 +19,12 @@ class GestureDebouncer:
         self.stable = "none"
         self._cand = None
         self._count = 0
+        self._prev_confident_fist = False
 
-    def update(self, raw, edge=False):
+    def update(self, raw, edge=False, *, confident_fist=False):
+        strong_fist = raw == "fist" and confident_fist and not edge
+        strong_pair = strong_fist and self._prev_confident_fist
+        self._prev_confident_fist = strong_fist
         if raw == "between":
             raw = "palm" if self.stable == "none" else self.stable
         if raw == self.stable:
@@ -33,7 +37,7 @@ class GestureDebouncer:
         if self.stable == "fist":
             need = self.n_fist_edge if edge else self.n_fist
         else:
-            need = self.n
+            need = min(self.n, 2) if strong_pair else self.n
         if self._count >= need:
             self.stable = raw
             self._cand, self._count = None, 0

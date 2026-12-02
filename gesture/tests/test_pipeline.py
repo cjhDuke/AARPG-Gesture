@@ -8,8 +8,22 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import synth  # noqa: E402  (同时把 gesture/ 加入 sys.path)
 import features  # noqa: E402
+import segment  # noqa: E402
 from segment import Segmenter  # noqa: E402
 from tracker import GestureDebouncer  # noqa: E402
+
+
+class DilationTest(unittest.TestCase):
+    def test_guard_dilation_matches_ellipse_at_roi_edges(self):
+        mask = np.zeros((89, 146), np.uint8)[:, ::2]
+        mask[0, 0], mask[0, -1], mask[-1, 0], mask[-1, -1] = 1, 78, 255, 121
+        mask[38:45, 31:34] = 200
+        for size in (1, 7, 16, 25, 50, 75):
+            with self.subTest(size=size):
+                ellipse = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size | 1, size | 1))
+                expected = cv2.dilate(mask, ellipse)
+                actual = segment._dilate(mask, segment._ellipse_dilation_kernels(size))
+                np.testing.assert_array_equal(actual, expected)
 
 
 class PipelineTest(unittest.TestCase):
@@ -30,6 +44,18 @@ class PipelineTest(unittest.TestCase):
         res, f = self.run_pipeline(synth.draw_hand(0))
         self.assertEqual(f.gesture, "fist", f.open_ratio)
         self.assertLess(f.open_ratio, 1.3)
+
+    def test_tight_fist_confirms_on_second_frame(self):
+        deb = GestureDebouncer(self.cfg)
+        for _ in range(self.cfg["tracker"]["debounce_frames"]):
+            _, hand = self.run_pipeline(synth.draw_hand(5))
+            deb.update(hand.gesture, hand.edge, confident_fist=hand.confident_fist)
+        self.assertEqual(deb.stable, "palm")
+
+        _, fist = self.run_pipeline(synth.draw_hand(0))
+        self.assertTrue(fist.confident_fist)
+        self.assertEqual(deb.update(fist.gesture, fist.edge, confident_fist=fist.confident_fist), "palm")
+        self.assertEqual(deb.update(fist.gesture, fist.edge, confident_fist=fist.confident_fist), "fist")
 
     def test_palm(self):
         res, f = self.run_pipeline(synth.draw_hand(5))
@@ -136,6 +162,7 @@ class PipelineTest(unittest.TestCase):
         self.assertGreater(f.open_ratio, fc["fist_max_ratio"])
         self.assertLess(f.open_ratio, fc["fist_max_ratio_wide"])
         self.assertEqual(f.gesture, "fist", (f.open_ratio, f.solidity))
+        self.assertFalse(f.confident_fist)
 
     def test_spread_fingers_low_solidity_not_fist(self):
         """手指分开的手形：张开度低于 palm_min_ratio，也因实心度低不判拳。"""

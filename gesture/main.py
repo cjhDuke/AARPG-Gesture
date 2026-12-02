@@ -12,6 +12,7 @@ import debug_view
 import features
 from capture import CameraSource, ImageSource, VideoSource
 from net import Net
+from pipeline_profile import PipelineProfile
 from recorder import Recorder, load_sidecar
 from segment import Segmenter
 from tracker import GestureDebouncer, PointSmoother, ZoneTracker
@@ -35,6 +36,7 @@ def parse_args():
     p.add_argument("--no-window", dest="window", action="store_false")
     p.add_argument("--managed", action="store_true", help="由 Godot 拉起：默认无窗口，5 秒收不到 ping 就退出")
     p.add_argument("--frames", type=int, default=0, help="处理 N 帧后退出（自测用）")
+    p.add_argument("--profile", action="store_true", help="汇总采集/处理/发送分段耗时（不保存画面）")
     return p.parse_args()
 
 
@@ -174,11 +176,20 @@ def run():
     last_ping = time.monotonic()
     fps, last_t, n_done, proc_sum = 0.0, None, 0, 0.0
     start = time.monotonic()
+    profile = PipelineProfile() if args.profile else None
+    if profile:
+        print(f"Python {sys.version.split()[0]}，OpenCV {cv2.__version__}，帧源 {type(source).__name__}")
+        if isinstance(source, VideoSource):
+            print("录像标称帧率 %.3f" % source.cap.get(cv2.CAP_PROP_FPS))
     exit_code = 0
 
     try:
         while True:
+            read_started = time.perf_counter() if profile else 0.0
             got = source.read(timeout=1.0)
+            if profile:
+                read_ended = time.perf_counter()
+                profile.add("采集读取/等待" if got is not None else "读取无帧", read_ended - read_started)
             if got is None:
                 if args.managed and time.monotonic() - last_ping > cfg["net"]["managed_timeout_s"]:
                     break
@@ -186,6 +197,8 @@ def run():
                     break
                 continue
             frame, t_ms = got
+            if profile:
+                profile.frame(read_ended)
             if toggle_rec:
                 toggle_rec = False
                 if recorder.active:
@@ -207,12 +220,16 @@ def run():
             # 开机后自动采一次背景（此时手通常不在框里）；不对就按 F3 / c 重采
             if auto_cal_at and n_done == auto_cal_at and not segmenter.calibrated and not segmenter.calibrating:
                 segmenter.calibrate()
+            part_started = time.perf_counter() if profile else 0.0
             seg = segmenter.process(roi)
+            if profile:
+                profile.add("分割", time.perf_counter() - part_started)
             if segmenter.calibrated and not was_calibrated:
                 recorder.update_meta(roi_idx, segmenter.bg)
             was_calibrated = segmenter.calibrated
+            part_started = time.perf_counter() if profile else 0.0
             feats = features.extract(seg.mask, cfg)
-            gesture = debouncer.update(feats.gesture, feats.edge)
+            gesture = debouncer.update(feats.gesture, feats.edge, confident_fist=feats.confident_fist)
             w, h = rect[2], rect[3]
             if feats.palm:
                 cx, cy = feats.palm
@@ -223,6 +240,9 @@ def run():
                 zone = zones.update(False)
                 smoother.reset()
                 ncx = ncy = px = py = 0.5
+            if profile:
+                profile.add("特征与防抖", time.perf_counter() - part_started)
+                profile.conditions.add((stage, rect, (frame.shape[1], frame.shape[0])))
             proc_ms = (time.perf_counter() - t0) * 1000.0
 
             now = time.monotonic()
@@ -243,10 +263,19 @@ def run():
                      # 手影用：操作框在整幅画面里的像素矩形、画面尺寸、手轮廓多边形（操作框内归一化）
                      "roi": [int(v) for v in rect], "frame": [int(frame.shape[1]), int(frame.shape[0])],
                      "contour": features.simplify_contour(feats.contour, w, h) if feats.palm else []}
+            part_started = time.perf_counter() if profile else 0.0
             net.send_state(state)
+            if profile:
+                profile.add("状态发送", time.perf_counter() - part_started)
+            part_started = time.perf_counter() if profile else 0.0
             jpg = encode_stage(stage, frame, rect, seg, feats, cfg)
+            if profile:
+                profile.add("JPEG 编码", time.perf_counter() - part_started)
             if jpg:
+                part_started = time.perf_counter() if profile else 0.0
                 net.send_frame(stage, jpg)
+                if profile:
+                    profile.add("画面发送", time.perf_counter() - part_started)
 
             for cmd in net.poll_commands():
                 name = cmd.get("cmd")
@@ -290,6 +319,7 @@ def run():
     except KeyboardInterrupt:
         pass
     finally:
+        profile_ended = time.perf_counter() if profile else 0.0
         if recorder.active:
             print("录像已保存：%s" % recorder.stop())
         source.release()
@@ -300,6 +330,8 @@ def run():
     elapsed = max(time.monotonic() - start, 1e-6)
     if n_done:
         print("处理 %d 帧，平均 fps %.1f，平均处理耗时 %.2f ms" % (n_done, n_done / elapsed, proc_sum / n_done))
+    if profile:
+        profile.report(profile_ended)
     return exit_code
 
 

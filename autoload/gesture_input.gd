@@ -148,6 +148,9 @@ func _set_fist(v: bool) -> void:
 
 
 func _set_connected(v: bool) -> void:
+	if not v:
+		_last_seq = -1
+		_last_rx_msec = 0
 	if connected == v:
 		return
 	connected = v
@@ -242,6 +245,7 @@ func stop_managed_recognizer() -> Error:
 			_stopping = false
 			return ERR_TIMEOUT
 		_pid = -1
+		_set_connected(false)
 	_stopping = false
 	return OK
 
