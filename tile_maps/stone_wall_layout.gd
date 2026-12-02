@@ -9,6 +9,7 @@ const WALL_CELL := 16
 const WALL_RISE := 12
 const ATLAS_COLUMNS := 64
 const FACE_ROW := 512
+const NORTH := 1 << 0
 const EAST := 1 << 1
 const SOUTH := 1 << 2
 const WEST := 1 << 3
@@ -30,11 +31,13 @@ var _walls: Array[Rect2] = []
 var _wall_masks: Dictionary = {}
 var _depth_rows: Array[Node2D] = []
 var _archer_cover := false
+var _ruins_skin := false
 var _grid := AStarGrid2D.new()
 
 
-func configure( runs: Array[Rect2i], blocks_arrows: bool = false ) -> void:
+func configure( runs: Array[Rect2i], blocks_arrows: bool = false, ruins_skin: bool = false ) -> void:
 	_archer_cover = blocks_arrows
+	_ruins_skin = ruins_skin
 	_set_wall_runs( runs )
 
 
@@ -109,9 +112,11 @@ func _exit_tree() -> void:
 
 
 func _draw() -> void:
-	if _archer_cover:
+	if _ruins_skin:
 		_draw_ruins_floor()
-	_draw_contact_shadows()
+		_draw_ruins_contact_shadows()
+	else:
+		_draw_contact_shadows()
 
 
 func _draw_ruins_floor() -> void:
@@ -121,14 +126,25 @@ func _draw_ruins_floor() -> void:
 			var seed := ( column * 53 ^ row * 109 ) & 63
 			var distance := absf( column - ( 9.0 + row * 0.62 ) )
 			var edge := clampf( ( distance - 2.0 ) / 3.0, 0.0, 1.0 )
-			var tint := Color( 0.82, 0.88, 0.85 ).lerp( Color( 0.68, 0.75, 0.76 ), edge )
+			var tint := Color( "#aab7c0" ).lerp( Color( "#82929b" ), edge )
 			var tile := Vector2( ( seed % 8 ) * 16, 0 )
-			if seed < 2.0 + 14.0 * edge:
+			if seed < 1.0 + 10.0 * edge:
 				tile = FLOOR_CRACKS[seed % FLOOR_CRACKS.size()]
-			elif edge > 0.45 and seed >= 57:
+			elif edge > 0.55 and seed >= 60:
 				tile = Vector2( 64, 32 )
-				tint = Color( 0.68, 0.82, 0.74 )
+				tint = Color( "#71877f" )
 			draw_texture_rect_region( STONE_ATLAS, Rect2( coord * FLOOR_SIZE, FLOOR_SIZE ), Rect2( tile, FLOOR_SIZE ), tint )
+
+
+func _draw_ruins_contact_shadows() -> void:
+	# 贴墙只压一条深色硬边，地面纹理仍保持清楚。
+	for cell: Vector2i in _wall_masks:
+		var pos := Vector2( cell ) * WALL_CELL
+		var mask: int = _wall_masks[cell]
+		if ( mask & SOUTH ) == 0:
+			draw_rect( Rect2( pos + Vector2( 1, 16 ), Vector2( 14, 1 ) ), Color( "#28343a" ) )
+		if ( mask & EAST ) == 0:
+			draw_rect( Rect2( pos + Vector2( 16, 7 ), Vector2( 1, 8 ) ), Color( "#344149" ) )
 
 
 func _draw_contact_shadows() -> void:
@@ -144,7 +160,7 @@ func _draw_contact_shadows() -> void:
 
 
 func _draw_wall_row( row: Node2D, cells: Array, foot_y: float ) -> void:
-	var material := 4 if _archer_cover else 0
+	var material := 4 if _ruins_skin else 0
 	for cell: Vector2i in cells:
 		var pos := Vector2( cell ) * WALL_CELL - Vector2( 0, foot_y )
 		var mask: int = _wall_masks[cell]
@@ -154,10 +170,20 @@ func _draw_wall_row( row: Node2D, cells: Array, foot_y: float ) -> void:
 			var face_size := Vector2( WALL_CELL, WALL_RISE )
 			row.draw_texture_rect_region( WALL_ATLAS, Rect2( pos + Vector2( 0, WALL_CELL - WALL_RISE ), face_size ),
 				Rect2( Vector2( face_index * WALL_CELL, FACE_ROW ), face_size ) )
+			if _ruins_skin:
+				# 立面用一线浅棱和更深的墙脚压出重量，不扩展占地轮廓。
+				row.draw_rect( Rect2( pos + Vector2( 2, WALL_CELL - 2 ), Vector2( 12, 1 ) ), Color( "#303b40" ) )
+				if posmod( cell.x * 3 + cell.y, 4 ) == 0:
+					row.draw_rect( Rect2( pos + Vector2( 3, WALL_CELL - WALL_RISE + 2 ), Vector2( 4, 1 ) ), Color( "#9aa9ad" ) )
 		var cap_index := mask + 256 * ( material + posmod( cell.x * 3 + cell.y * 5, 4 ) )
 		var cap_region := Vector2( cap_index % ATLAS_COLUMNS, floori( float( cap_index ) / ATLAS_COLUMNS ) ) * WALL_CELL
-		row.draw_texture_rect_region( WALL_ATLAS, Rect2( pos - Vector2( 0, WALL_RISE ), FLOOR_SIZE ),
+		var cap_pos := pos - Vector2( 0, WALL_RISE )
+		row.draw_texture_rect_region( WALL_ATLAS, Rect2( cap_pos, FLOOR_SIZE ),
 			Rect2( cap_region, FLOOR_SIZE ) )
+		if _ruins_skin and ( mask & NORTH ) == 0 and posmod( cell.x * 5 + cell.y, 3 ) == 0:
+			# 只在少数外露顶边内刻一到两像素，墙的碰撞/排布矩形不变。
+			var nick_x := 4 + posmod( cell.x + cell.y, 8 )
+			row.draw_rect( Rect2( cap_pos + Vector2( nick_x, 1 ), Vector2( 1, 2 ) ), Color( "#46545a" ) )
 
 
 func _build_routes() -> void:

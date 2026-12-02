@@ -45,6 +45,7 @@ func _run() -> void:
 		enemy.queue_free()
 		await get_tree().process_frame
 	await _check_archer()
+	await _check_arrow_parry()
 	await _check_shield()
 	await _check_split()
 	await _check_bomb()
@@ -81,6 +82,81 @@ func _check_archer() -> void:
 				matching = child.texture.resource_path.ends_with("/art_v2/archer_arrow.png")
 		_check(matching, "projectile uses the matching arrow")
 		arrows[0].queue_free()
+	archer.queue_free()
+	await get_tree().process_frame
+	var zero_dashes := ArcherGoblin._aim_dash_segments( Vector2.ZERO, Vector2.ZERO )
+	var short_dashes := ArcherGoblin._aim_dash_segments( Vector2.ZERO, Vector2( 2.0, 0.0 ) )
+	var long_dashes := ArcherGoblin._aim_dash_segments( Vector2.ZERO, Vector2( 15.0, 0.0 ) )
+	_check( zero_dashes.is_empty(), "zero-length aim draws no invalid dash or cap")
+	_check( short_dashes.size() == 1 and short_dashes[0][1].x == 2.0,
+		"short aim keeps its final dash within the endpoint")
+	_check( long_dashes.size() == 3 and long_dashes[2][1].x == 15.0,
+		"dashed aim clips its last segment at the wall endpoint")
+	for endpoint: Vector2 in [Vector2( 2.0, 0.0 ), Vector2( 15.0, 0.0 )]:
+		var direction := endpoint.normalized()
+		for side in [-1.0, 1.0]:
+			var cap: Vector2 = endpoint - direction + direction.rotated( PI / 4.0 ) * 2.0 * side
+			var clipped := ArcherGoblin._clip_aim_cap_point( Vector2.ZERO, endpoint, cap )
+			var projection := clipped.dot( direction )
+			_check( projection >= 0.0 and projection <= endpoint.length(),
+				"aim cap projection stays between endpoints at length %s" % endpoint.length())
+
+
+func _check_arrow_parry() -> void:
+	var archer := await _spawn( "archer_goblin", Vector2( 135, 155 ) ) as ArcherGoblin
+	var spin := HitBox.new()
+	spin.name = "ChargeSpinHitBox"
+	archer.player.add_child( spin )
+	var arrow := Arrow.new()
+	add_child( arrow )
+	arrow.global_position = Vector2( 180, 155 )
+	_check( not arrow._hurt.monitoring, "parry fixture exercises the non-monitoring hurtbox signal")
+	EnemyProjectile.parry_by_spin = true
+	arrow._hurt.Damaged.emit( spin )
+	var flash: Node2D
+	for child in get_children():
+		if child is Node2D and child.is_in_group( "loot_fx" ) and child.global_position.is_equal_approx( arrow.global_position ):
+			flash = child
+	_check( is_instance_valid( flash ), "real spin hit creates a loot-cleanable parry flash")
+	if is_instance_valid( flash ):
+		_check( flash.global_position.is_equal_approx( Vector2( 180, 155 ) ), "parry flash stays at the arrow world origin")
+		var sound := flash.get_child( 0 ) as AudioStreamPlayer
+		_check( sound != null and sound.stream == EnemyProjectile.BREAK_SOUND
+			and is_equal_approx( sound.volume_db, -8.0 ) and is_equal_approx( sound.pitch_scale, 1.6 ),
+			"parry keeps the shared clang mix")
+		flash._process( 0.14 )
+		_check( not flash.visible and sound.get_parent() == flash and flash.is_in_group( "loot_fx" ),
+			"parry hides its horns while retaining the attached cleanup audio")
+	var slash := HitBox.new()
+	slash.name = "ChargeHitBox"
+	archer.player.add_child( slash )
+	var prior_fx := get_tree().get_nodes_in_group( "loot_fx" ).size()
+	arrow._hurt.Damaged.emit( slash )
+	_check( get_tree().get_nodes_in_group( "loot_fx" ).size() == prior_fx,
+		"same-frame second source cannot add a gold pop after the parry flash")
+	await get_tree().process_frame
+
+	var ordinary_arrow := Arrow.new()
+	add_child( ordinary_arrow )
+	ordinary_arrow._hurt.Damaged.emit( slash )
+	var has_gold_pop := false
+	for child in get_children():
+		if child.is_in_group( "loot_fx" ) and child.get_script() == EnemyProjectile.ProjectilePop:
+			has_gold_pop = true
+	_check( has_gold_pop, "other player hitboxes keep the existing gold pop")
+	ordinary_arrow.queue_free()
+	var legacy_arrow := Arrow.new()
+	add_child( legacy_arrow )
+	legacy_arrow.destroy_by_player()
+	var legacy_gold_pop := false
+	for child in get_children():
+		if child.is_in_group( "loot_fx" ) and child.get_script() == EnemyProjectile.ProjectilePop:
+			legacy_gold_pop = true
+	_check( legacy_gold_pop, "legacy zero-argument destroy call keeps the gold pop")
+	legacy_arrow.queue_free()
+	EnemyProjectile.parry_by_spin = false
+	spin.queue_free()
+	slash.queue_free()
 	archer.queue_free()
 	await get_tree().process_frame
 

@@ -101,34 +101,35 @@ func _on_area_entered( a : Area2D ) -> void:
 
 func _on_hurt( hit_box : HitBox ) -> void:
 	var src := hit_box.get_parent()
-	if src is Boomerang or src is PsiBlast or ( parry_by_spin and src is Player ) or ( parry_by_spin and src.get_parent() is Player ):
-		destroy_by_player()
+	var spin_hit := parry_by_spin and ( src is Player or src.get_parent() is Player )
+	if src is Boomerang or src is PsiBlast or spin_hit:
+		destroy_by_player( spin_hit and hit_box.name == "ChargeSpinHitBox" )
 
 
 ## 被玩家的攻击打掉：小特效 + 音效，然后消失（不伤主角）
-func destroy_by_player() -> void:
+func destroy_by_player( spin_parry: bool = false ) -> void:
 	if _gone:
 		return
 	_gone = true
-	_spawn_pop()
+	_spawn_pop( spin_parry and self is Arrow )
 	queue_free()
 
 
-func _spawn_pop() -> void:
+func _spawn_pop( spin_parry: bool = false ) -> void:
 	var parent := get_parent()
 	if parent == null:
 		return
-	var fx := ProjectilePop.new()
-	fx.add_to_group( "loot_fx" )
-	fx.z_index = 5
-	parent.add_child( fx )
-	fx.global_position = global_position
+	var effect: Node2D = ArrowParryFlash.new() if spin_parry else ProjectilePop.new()
+	effect.add_to_group( "loot_fx" )
+	effect.z_index = 5
+	parent.add_child( effect )
+	effect.global_position = global_position
 	var audio := AudioStreamPlayer.new()
 	audio.stream = BREAK_SOUND
 	audio.volume_db = -8.0
 	audio.pitch_scale = 1.6
 	audio.bus = &"SFX"
-	fx.add_child( audio )
+	effect.add_child( audio )
 	audio.play()
 
 
@@ -149,3 +150,34 @@ class ProjectilePop extends Node2D:
 		for i in 6:
 			var d := Vector2.from_angle( i * TAU / 6.0 + 0.3 )
 			draw_line( d * ( 2.0 + 6.0 * k ), d * ( 5.0 + 9.0 * k ), Color( 1.0, 0.9, 0.5, a ), 1.0 )
+
+
+## 普通箭弹反：箭头原点的双角描边短闪。
+class ArrowParryFlash extends Node2D:
+	const DURATION := 0.14
+	const HOLD_DURATION := 0.055
+	const LIFETIME := 0.25
+	var _elapsed := 0.0
+
+	func _process( delta : float ) -> void:
+		_elapsed += delta
+		if _elapsed >= LIFETIME:
+			queue_free()
+		elif _elapsed >= DURATION:
+			hide()
+		else:
+			queue_redraw()
+
+	func _draw() -> void:
+		var alpha := 1.0 - clampf( ( _elapsed - HOLD_DURATION ) / ( DURATION - HOLD_DURATION ), 0.0, 1.0 )
+		var dark := Color( 0.05, 0.16, 0.42, alpha )
+		var blue := Color( 0.42, 0.75, 0.92, alpha )
+		var white := Color( 1.0, 1.0, 0.92, alpha )
+		for side in [-1.0, 1.0]:
+			var points := PackedVector2Array([
+				Vector2( side * 2.0, 0.0 ), Vector2( side * 7.0, -5.0 ),
+				Vector2( side * 5.0, 0.0 ), Vector2( side * 7.0, 5.0 ),
+			])
+			draw_polyline( points, dark, 3.0, false )
+			draw_polyline( points, blue, 1.0, false )
+		draw_rect( Rect2( -1.0, -1.0, 2.0, 2.0 ), white )

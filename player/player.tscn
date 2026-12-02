@@ -331,10 +331,10 @@ tracks/1/path = NodePath(".:modulate")
 tracks/1/interp = 1
 tracks/1/loop_wrap = true
 tracks/1/keys = {
-"times": PackedFloat32Array(0, 0.2, 0.35),
-"transitions": PackedFloat32Array(1, 1, 1),
+"times": PackedFloat32Array(0, 0.15, 0.26, 0.35),
+"transitions": PackedFloat32Array(1, 1, 1, 1),
 "update": 0,
-"values": [Color(1, 1, 1, 1), Color(0, 1, 0.67058825, 1), Color(0, 1, 0.6704099, 0)]
+"values": [Color(1, 0.97, 0.83, 1), Color(1, 0.95, 0.78, 0.96), Color(0.82, 0.95, 0.89, 0.58), Color(0.73, 0.9, 0.87, 0)]
 }
 
 [sub_resource type="AnimationLibrary" id="AnimationLibrary_m0h3t"]

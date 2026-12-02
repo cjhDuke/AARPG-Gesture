@@ -3,6 +3,7 @@ extends LevelTileMap
 const EXTRA_DUNGEON_WALL := Rect2i( 19, 11, 4, 1 )
 const FLOOR_ATLAS := preload( "res://tile_maps/dungeon.png" )
 const PAVING := Vector2( 16, 16 )
+const RUINS_LAYOUT := 1
 
 @export_enum("Dungeon", "Ruins", "Wizard Hall") var layout: int
 var _terrain: StoneWallLayout
@@ -19,10 +20,11 @@ func _ready() -> void:
 		return
 	_terrain = StoneWallLayout.new()
 	_terrain.z_index = 1
-	var runs := StoneWallLayout.RUINS_WALL_RUNS.duplicate() if layout == 1 else StoneWallLayout.DUNGEON_WALL_RUNS.duplicate()
+	var is_ruins := layout == RUINS_LAYOUT
+	var runs := StoneWallLayout.RUINS_WALL_RUNS.duplicate() if is_ruins else StoneWallLayout.DUNGEON_WALL_RUNS.duplicate()
 	if layout == 0:
 		runs.append( EXTRA_DUNGEON_WALL )
-	_terrain.configure( runs, layout == 1 )
+	_terrain.configure( runs, is_ruins, is_ruins )
 	add_child( _terrain )
 
 
