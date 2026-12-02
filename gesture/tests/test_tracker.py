@@ -27,6 +27,16 @@ class DebouncerTest(unittest.TestCase):
     def test_two_frames_switch(self):
         self.assertEqual(self.feed(["fist", "fist"]), ["none", "fist"])
 
+    def test_isolated_or_mixed_confident_frames_keep_normal_debounce(self):
+        deb = GestureDebouncer(cfg_with(debounce_frames=3))
+        for _ in range(3):
+            deb.update("palm")
+        self.assertEqual(deb.update("fist", confident_fist=True), "palm")
+        self.assertEqual(deb.update("between"), "palm")
+        self.assertEqual(deb.update("fist", confident_fist=True), "palm")
+        self.assertEqual(deb.update("fist"), "palm")
+        self.assertEqual(deb.update("fist", confident_fist=True), "fist")
+
     def test_fist_release_needs_three(self):
         self.feed(["fist", "fist"])
         out = self.feed(["palm", "palm", "palm"])

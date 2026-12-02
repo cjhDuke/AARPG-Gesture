@@ -35,6 +35,33 @@ def _ellipse(k):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
 
 
+def _ellipse_dilation_kernels(k):
+    ellipse = _ellipse(k)
+    size = ellipse.shape[0]
+    if size < 17:
+        return (ellipse,)
+
+    # 每次行宽增加时，取覆盖该行与对称行之间的最大居中矩形。
+    # 这些矩形的并集等于原椭圆，矩形膨胀可走 OpenCV 的可分离运算。
+    kernels = []
+    previous_width = 0
+    for row, width in enumerate(np.count_nonzero(ellipse[:size // 2 + 1], axis=1)):
+        if width > previous_width:
+            kernels.append(cv2.getStructuringElement(cv2.MORPH_RECT, (int(width), size - 2 * row)))
+            previous_width = width
+    return tuple(kernels)
+
+
+def _dilate(mask, kernels):
+    dilated = cv2.dilate(mask, kernels[0])
+    if len(kernels) > 1:
+        scratch = np.empty_like(dilated)
+        for kernel in kernels[1:]:
+            cv2.dilate(mask, kernel, dst=scratch)
+            cv2.max(dilated, scratch, dst=dilated)
+    return dilated
+
+
 class Segmenter:
     def __init__(self, cfg):
         self.seg = cfg["segment"]
@@ -45,10 +72,11 @@ class Segmenter:
         self._skins = []        # 与 _collect 对应的每帧肤色掩膜
         self.k_open = _ellipse(self.seg["open_kernel"])
         self.k_close = _ellipse(self.seg["close_kernel"])
-        self.k_guard = _ellipse(self.bgc["update_guard_kernel"])
+        self.k_guard = _ellipse_dilation_kernels(self.bgc["update_guard_kernel"])
         self.ghost_alpha = float(self.bgc.get("ghost_alpha", 0.1))   # 0 = 关闭鬼影自愈
-        self.k_ghost = _ellipse(self.bgc.get("ghost_guard_kernel", 51))
+        self.k_ghost = _ellipse_dilation_kernels(self.bgc.get("ghost_guard_kernel", 51))
         self.selector = HandSelector(cfg)
+        self._background_terms = None
 
     @property
     def calibrated(self):
@@ -132,18 +160,25 @@ class Segmenter:
         """鬼影自愈：前景 且 非肤色 且 远离肤色前景的像素，用较快速度更新背景。"""
         if self.ghost_alpha <= 0:
             return
-        near = cv2.dilate(near_src, self.k_ghost) > 0
-        ghost = fg & ~skin & ~near
+        ghost = fg & ~skin
+        if not ghost.any():
+            return
+        ghost &= _dilate(near_src, self.k_ghost) == 0
         if ghost.any():
             a = self.ghost_alpha
             self.bg[ghost] = self.bg[ghost] * (1.0 - a) + ycc[ghost].astype(np.float32) * a
 
     def _update_background(self, ycc, fg):
         """只在判为背景的像素上缓慢更新，跟上光照和曝光的漂移，又不会把停住的手或袖子吸收进背景。"""
-        keep = cv2.dilate(fg.astype(np.uint8), self.k_guard) > 0
+        upd = _dilate(fg.astype(np.uint8), self.k_guard) == 0
         a = self.bgc["update_alpha"]
-        upd = ~keep
-        self.bg[upd] = self.bg[upd] * (1.0 - a) + ycc[upd].astype(np.float32) * a
+        if self._background_terms is None or self._background_terms[0].shape != ycc.shape:
+            self._background_terms = (np.empty_like(self.bg), np.empty_like(self.bg))
+        old_term, new_term = self._background_terms
+        # 分别算两项再相加，保留原先 float32 的舍入顺序。
+        np.multiply(self.bg, 1.0 - a, out=old_term)
+        np.multiply(ycc, a, dtype=np.float32, out=new_term)
+        np.add(old_term, new_term, out=self.bg, where=upd[..., None])
 
     def process(self, roi_bgr):
         ycc = self._preprocess(roi_bgr)

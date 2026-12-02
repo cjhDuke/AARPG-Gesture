@@ -85,7 +85,7 @@ def main():
         ratios.append(ft.open_ratio if ft.palm else np.nan)
         sols.append(ft.solidity if ft.palm else np.nan)
         raw.append(ft.gesture)
-        stable.append(deb.update(ft.gesture, ft.edge))
+        stable.append(deb.update(ft.gesture, ft.edge, confident_fist=ft.confident_fist))
         edges.append(ft.edge)
         palms.append(ft.palm or (np.nan, np.nan))
     ratios, sols, raw, stable = np.array(ratios), np.array(sols), np.array(raw), np.array(stable)

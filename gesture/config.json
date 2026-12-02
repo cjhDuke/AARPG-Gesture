@@ -61,6 +61,7 @@
     "fist_max_ratio_wide": 2.4,
     "fist_min_solidity": 0.88,
     "fist_min_solidity_wide": 0.90,
+    "fist_fast_min_solidity": 0.93,
     "palm_max_solidity": 0.88,
     "hand_cut": 1.0,
     "palm_min_ratio": 2.3,
