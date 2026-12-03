@@ -17,6 +17,9 @@ const TIMEOUT_MSEC := 1000
 const PING_INTERVAL_MSEC := 1000
 const PANEL_SCENE := preload("res://ui/gesture_panel/gesture_panel.tscn")
 const TOAST_SCENE := preload("res://ui/gesture_toast/gesture_toast.tscn")
+const GUIDANCE_PATH := "user://gesture_guidance.cfg"
+const TRAINING_SCENE := "res://levels/tutorial/tutorial_room.tscn"
+const RECOVERY_WINDOW_MSEC := 10000
 ## 命令行用户参数（`-- --no-gesture-autostart`）：不拉起识别进程，用于配合 fake_sender 测试
 const NO_AUTOSTART_ARG := "--no-gesture-autostart"
 
@@ -39,6 +42,7 @@ var is_fist: bool = false
 ## 识别端是否已有背景模型 / 是否正在采集背景
 var calibrated: bool = false
 var calibrating: bool = false
+var gesture_guidance := true
 
 ## 最近一张画面包的纹理（还没收到过为 null）；练习场的 CAMERA 手影用
 var frame_texture: ImageTexture :
@@ -55,10 +59,16 @@ var _pid: int = -1
 var _restart_after_stop := false
 var _stopping := false
 var _toast: Node
+var _preview: Node
+var _last_guidance_use := -RECOVERY_WINDOW_MSEC
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var guidance := ConfigFile.new()
+	if guidance.load(GUIDANCE_PATH) == OK:
+		gesture_guidance = guidance.get_value("controls", "gesture_guidance", true) != false
+	get_tree().scene_changed.connect(_reset_guidance_activity)
 	_last_ping_msec = Time.get_ticks_msec()
 	var err := _udp.bind(RECV_PORT, HOST)
 	if err != OK:
@@ -66,7 +76,8 @@ func _ready() -> void:
 	else:
 		_bound = true
 		_udp.set_dest_address(HOST, SEND_PORT)
-	add_child(PANEL_SCENE.instantiate())
+	_preview = PANEL_SCENE.instantiate()
+	add_child(_preview)
 	_toast = TOAST_SCENE.instantiate()
 	add_child(_toast)
 	if autostart and _bound and not OS.get_cmdline_user_args().has(NO_AUTOSTART_ARG):
@@ -186,10 +197,55 @@ func toggle_record() -> void:
 	_send_cmd({"cmd": "record"})
 
 
-## 提示框显示一条临时消息（识别端未连接 / 未标定 / 没有手时不会盖过这些状态）
+## 战斗中的短反馈，例如念力不足。
 func flash_toast(text: String, seconds: float = 1.0) -> void:
 	if _toast:
 		_toast.flash_message(text, seconds)
+
+
+func set_gesture_guidance(enabled: bool) -> Error:
+	var guidance := ConfigFile.new()
+	guidance.set_value("controls", "gesture_guidance", enabled)
+	var result := guidance.save(GUIDANCE_PATH)
+	if result == OK:
+		gesture_guidance = enabled
+		_reset_guidance_activity()
+	return result
+
+
+func note_hand_guidance() -> void:
+	_last_guidance_use = Time.get_ticks_msec()
+
+
+func note_keyboard_guidance() -> void:
+	_last_guidance_use = -RECOVERY_WINDOW_MSEC
+
+
+func used_hand_recently() -> bool:
+	return Time.get_ticks_msec() - _last_guidance_use < RECOVERY_WINDOW_MSEC
+
+
+func is_training_overlay() -> bool:
+	var scene := get_tree().current_scene
+	return scene != null and scene.scene_file_path == TRAINING_SCENE
+
+
+func is_play_overlay() -> bool:
+	var scene := get_tree().current_scene
+	return (not get_tree().paused and not LevelManager.is_loading_level and scene != null
+		and scene.has_node("HandController") and is_instance_valid(PlayerManager.player)
+		and not PlayerManager.player.is_dead)
+
+
+func preview_bottom() -> float:
+	return _preview.overlay_bottom() if is_instance_valid(_preview) else 6.0
+
+
+
+func _reset_guidance_activity() -> void:
+	note_keyboard_guidance()
+	if is_instance_valid(_toast):
+		_toast.reset_activity()
 
 
 func set_stage(n: int) -> void:

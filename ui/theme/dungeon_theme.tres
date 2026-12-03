@@ -1,6 +1,6 @@
 [gd_resource type="Theme" load_steps=13 format=3]
 
-[ext_resource type="FontFile" path="res://ui/fonts/abaddon_light.ttf" id="1_font"]
+[ext_resource type="FontVariation" path="res://ui/fonts/pixel_body.tres" id="1_font"]
 [ext_resource type="Texture2D" path="res://ui/theme/panel.png" id="2_panel"]
 [ext_resource type="Texture2D" path="res://ui/theme/selected.png" id="3_selected"]
 [ext_resource type="Texture2D" path="res://ui/theme/hover.png" id="4_hover"]

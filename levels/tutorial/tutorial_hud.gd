@@ -1,6 +1,8 @@
 extends SurvivalHud
 ## Keep the combat HUD without creating the survival results, settings or ranking UI.
 
+const SKIN = preload("res://ui/settings/settings_theme.gd")
+
 var _lesson: Label
 var _prompt: Panel
 
@@ -9,10 +11,7 @@ func _ready() -> void:
 	$Root.theme = DungeonTheme.THEME
 	result_panel.hide()
 	banner_label.hide()
-	status_label.text = "TRAINING ROOM"
-	var status_frame := _make_frame(Rect2(0, 250, 480, 20))
-	gameplay.add_child(status_frame)
-	gameplay.move_child(status_frame, status_label.get_index())
+	status_label.hide()
 	_upgrade_frame = _make_frame(Rect2(4, 216, 248, 33))
 	_upgrade_frame.hide()
 	gameplay.add_child(_upgrade_frame)
@@ -21,6 +20,10 @@ func _ready() -> void:
 	gameplay.add_child(_prompt)
 	_lesson = Label.new()
 	_lesson.name = "Lesson"
+	_lesson.theme = SKIN.make_theme()
+	_lesson.add_theme_color_override("font_color", SKIN.TEXT)
+	_lesson.add_theme_font_override("font", DungeonTheme.BODY_FONT)
+	_lesson.add_theme_font_size_override("font_size", 10)
 	_lesson.size = _prompt.size
 	_lesson.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lesson.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

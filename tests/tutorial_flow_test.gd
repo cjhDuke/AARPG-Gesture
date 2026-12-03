@@ -37,6 +37,28 @@ func _key(code: Key, down: bool) -> void:
 	Input.parse_input_event(event)
 
 
+func _click(control: Control) -> void:
+	var location := control.get_global_transform_with_canvas() * (control.size * 0.5)
+	var motion := InputEventMouseMotion.new()
+	motion.position = location
+	motion.global_position = location
+	get_viewport().push_input(motion, true)
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = location
+	event.global_position = location
+	event.pressed = true
+	get_viewport().push_input(event, true)
+	event = event.duplicate() as InputEventMouseButton
+	event.pressed = false
+	get_viewport().push_input(event, true)
+
+
+func _button_fits_view(button: Control) -> bool:
+	var bounds := button.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, button.size)
+	return get_viewport().get_visible_rect().encloses(bounds)
+
+
 func _step(room: TrainingRoom, value: int) -> bool:
 	return await _until(func() -> bool: return is_instance_valid(room) and room.step == value, "Reach lesson %d" % value)
 
@@ -109,6 +131,8 @@ func _run() -> void:
 		get_tree().quit(1)
 		return
 	var room := get_tree().current_scene as TrainingRoom
+	_check(_button_fits_view(room.actions.get_node("Controls/SkipButton")), "Normal Skip button fits inside the view")
+	_check(_button_fits_view(room.actions.get_node("Controls/TitleButton")), "Normal Title button fits inside the view")
 	_check(RunStats.get_run_snapshot().is_empty(), "Training has no active ranked statistics")
 	_check(SaveManager.list_saves().is_empty(), "Training has no autosave")
 	if "--test-guest-login-switch" in args:
@@ -218,13 +242,30 @@ func _play_lessons(room: TrainingRoom) -> void:
 	if not await _step(room, Step.CHOOSE):
 		return
 	_check(room.loot.bag_potions == 0 and PlayerManager.player.hp == PlayerManager.player.max_hp, "Potion is consumed for two HP")
+	_check(not room.actions._controls.visible, "Skip and Title stay behind the upgrade cards")
+	_check(room.actions._upgrade_actions.visible, "A dedicated Skip control stays in front of upgrade cards")
+	_check(_button_fits_view(room.actions._upgrade_skip), "Upgrade Skip button fits inside the view")
+	_check(_button_fits_view(room.actions._cancel) and _button_fits_view(room.actions._accept), "Confirmation buttons fit inside the view")
 	await _capture("04-upgrade")
+	_key(KEY_RIGHT, true)
+	_key(KEY_RIGHT, false)
+	await _until(func() -> bool: return room._menu.selected_index() == 2, "Upgrade selection can move away from the default card")
+	var selected_before_confirmation := room._menu.selected_index()
 	_key(KEY_ESCAPE, true)
 	_key(KEY_ESCAPE, false)
 	await get_tree().process_frame
 	_check(room.actions._modal.visible and room.actions._action == "skipped", "Escape also opens skip during upgrade selection")
 	room.actions._cancel.pressed.emit()
 	_check(get_tree().paused and is_instance_valid(room._menu) and room._menu.selection_enabled, "Cancel during upgrade restores the selectable cards")
+	_check(not room.actions._controls.visible, "Cancel from Escape keeps background actions hidden")
+	_click(room.actions._upgrade_skip)
+	await get_tree().process_frame
+	_check(room.actions._modal.visible and room.actions._action == "skipped", "Foreground Skip button opens the same confirmation")
+	room.actions._cancel.pressed.emit()
+	_check(get_tree().paused and room._menu.selection_enabled and not room.actions._controls.visible, "Cancel from Skip restores the original upgrade selection")
+	_check(room._menu.selected_index() == selected_before_confirmation, "Both confirmations preserve the previously selected card")
+	_key(KEY_LEFT, true)
+	_key(KEY_LEFT, false)
 	await get_tree().create_timer(0.45).timeout
 	var upgrade := "pool"
 	for arg in OS.get_cmdline_user_args():
@@ -262,6 +303,9 @@ func _capture(name: String) -> void:
 	if DisplayServer.get_name() == "headless" or "--capture-previews" not in OS.get_cmdline_user_args():
 		return
 	await RenderingServer.frame_post_draw
+	var preview_dir := OS.get_environment("AARPG_UI_PREVIEW_DIR").strip_edges()
 	var folder := ProjectSettings.globalize_path("res://build/previews/tutorial")
+	if not preview_dir.is_empty():
+		folder = preview_dir if preview_dir.is_absolute_path() else ProjectSettings.globalize_path(preview_dir)
 	DirAccess.make_dir_recursive_absolute(folder)
 	_check(get_viewport().get_texture().get_image().save_png(folder.path_join(name + ".png")) == OK, "Save actual game preview")

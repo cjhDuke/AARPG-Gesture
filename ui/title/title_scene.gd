@@ -1,12 +1,21 @@
 extends Node2D
 
+const SKIN := preload("res://ui/settings/settings_theme.gd")
+
+class SlateTitleFrame extends Control:
+	func _draw() -> void:
+		var bounds := Rect2(Vector2(8, 8), size - Vector2(16, 16))
+		draw_rect(bounds, Color("#8293A0"), false, 1.0)
+		draw_rect(bounds.grow(-3), Color("#465762"), false, 1.0)
+		for x in [14.0, size.x - 17.0]:
+			for y in [14.0, size.y - 17.0]:
+				draw_rect(Rect2(Vector2(x, y), Vector2(3, 3)), Color("#8293A0"))
+		for x in range(int(size.x * 0.5) - 66, int(size.x * 0.5) + 66, 10):
+			draw_rect(Rect2(x, 85, 5, 2), Color("#8293A0"))
+
 ## 标题背景的镜头位置（主角被隐藏，只借用它身上的 Camera2D）。
 ## x 取房间中心，y 比中心靠上，让顶部露出一截墙，看得出是个房间
 const CAMERA_POS := Vector2(256, 112)
-## 选择标记相对按钮左边缘的 x 偏移，以及 START 确认后飞出的距离、时长
-const MARKER_OFFSET_X := -22.0
-const MARKER_FLY_DISTANCE := 360.0
-const MARKER_FLY_TIME := 0.25
 ## 按钮从下方滑入的距离、时长
 const MENU_SLIDE_DISTANCE := 28.0
 const MENU_SLIDE_TIME := 0.4
@@ -21,16 +30,14 @@ const MENU_SLIDE_TIME := 0.4
 @onready var orbit_boomerang: TitleBoomerang = $CanvasLayer/Control/OrbitBoomerang
 @onready var menu: VBoxContainer = $CanvasLayer/Control/Menu
 @onready var button_start: Button = $CanvasLayer/Control/Menu/Button_start
+@onready var button_continue: Button = $CanvasLayer/Control/Menu/Button_continue
 @onready var button_saved: Button = $CanvasLayer/Control/Menu/Button_saved
 @onready var button_quit: Button = $CanvasLayer/Control/Menu/Button_quit
 @onready var button_settings: Button = $CanvasLayer/Control/Menu/Button_settings
 @onready var button_leaderboard: Button = $CanvasLayer/Control/Menu/Button_leaderboard
-@onready var marker: TitleBoomerang = $CanvasLayer/Control/Menu/Marker
 @onready var audio_stream_player: AudioStreamPlayer = $AudioStreamPlayer
 
-var _marker_tween: Tween
 var _starting: bool = false
-var _marker_placed: bool = false
 var _settings_open: bool = false
 var _saved_open: bool = false
 var _leaderboard_open: bool = false
@@ -51,11 +58,30 @@ var _update_applying := false
 var _update_target := ""
 var _update_attempt := 0
 var _update_return_focus: Control
+var _continue_save_id := ""
+var _continue_profile_id := ""
+var _refresh_queued := false
+var _save_prompt: Control
+var _save_prompt_heading: Label
+var _save_prompt_body: Label
+var _save_prompt_cancel: Button
+var _save_prompt_action: Button
+var _save_prompt_escape: Shortcut
+var _new_run_profile_id := ""
+var _new_run_save_id := ""
 
 
 func _ready() -> void:
 	get_tree().paused = true
 	logo.process_mode = Node.PROCESS_MODE_ALWAYS
+	var copper_frame := $CanvasLayer/Control/CopperFrame as Control
+	copper_frame.hide()
+	var slate_frame := SlateTitleFrame.new()
+	slate_frame.name = "SlateTitleFrame"
+	slate_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	slate_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_ui.add_child(slate_frame)
+	title_ui.move_child(slate_frame, 2)
 	# 从游戏里返回标题时，加载流程结束会取消暂停，这里重新暂停
 	LevelManager.level_loaded.connect( _pause_tree )
 	PlayerManager.player.visible = false
@@ -67,10 +93,11 @@ func _ready() -> void:
 	SavedGames.closed.connect(_on_saved_games_closed)
 	AuthManager.session_changed.connect(_queue_account_sync)
 	AuthManager.busy_changed.connect(_queue_account_sync)
+	SaveManager.save_changed.connect(_queue_saves_refresh)
+	CloudSaveManager.changed.connect(_queue_saves_refresh)
 
 	title_ui.visible = false
 	menu.visible = false
-	marker.visible = false
 
 	_build_account_entry()
 	if GameUpdate.is_enabled():
@@ -88,16 +115,20 @@ func setup_title_screen() -> void:
 
 	AudioManager.play_music(music)
 	button_start.pressed.connect(start_game)
+	button_continue.pressed.connect(continue_game)
 	button_saved.pressed.connect(open_saved_games)
 	button_leaderboard.pressed.connect(open_leaderboard)
 	button_quit.pressed.connect(quit_game)
 	button_settings.pressed.connect(open_settings)
 
 	# 竖排菜单：上下循环，左右也能在按钮间切换
-	var buttons: Array[Button] = [button_start, button_saved, button_leaderboard, button_settings, button_quit]
+	var buttons: Array[Button] = [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]
 	for i in buttons.size():
 		var button := buttons[i]
-		button.add_theme_font_size_override("font_size", 10)
+		button.add_theme_font_size_override("font_size", 9 if button in [button_saved, button_leaderboard, button_settings, button_quit] else 11)
+		button.theme = SKIN.make_theme()
+		button.theme_type_variation = &"PrimaryAction" if button in [button_continue, button_start] else &"SecondaryAction"
+		SKIN.add_focus_marker(button)
 		var prev_path := buttons[(i + buttons.size() - 1) % buttons.size()].get_path()
 		var next_path := buttons[(i + 1) % buttons.size()].get_path()
 		button.focus_neighbor_top = prev_path
@@ -105,10 +136,12 @@ func setup_title_screen() -> void:
 		button.focus_neighbor_bottom = next_path
 		button.focus_neighbor_right = next_path
 		button.focus_entered.connect(play_audio.bind(button_focus_audio))
-		button.focus_entered.connect(_move_marker.bind(button))
+		# Focus appearance is supplied by the stepped-slate button theme.
+	_build_save_prompt()
+	_refresh_continue_entry()
 	if is_instance_valid(_account_button):
-		button_start.focus_neighbor_top = _account_button.get_path()
-		button_start.focus_neighbor_left = _account_button.get_path()
+		_account_button.theme = SKIN.make_theme()
+	_update_menu_focus_chain()
 
 	# 标题入场：字母逐个落下，每落一个响一声；全部落定后淡入副标题和回旋镖，按钮滑入
 	logo.letter_landed.connect(func(_i: int) -> void: play_audio(button_focus_audio))
@@ -127,6 +160,7 @@ func _on_logo_finished() -> void:
 
 
 func _show_menu() -> void:
+	_refresh_continue_entry()
 	menu.visible = true
 	# 等一帧让容器排好版，再记下按钮的最终位置
 	await get_tree().process_frame
@@ -150,40 +184,47 @@ func _show_menu() -> void:
 	tw.chain().tween_callback(func() -> void:
 		_menu_ready = true
 		if _title_active and not _starting and not _has_title_modal():
-			button_start.grab_focus()
+			(button_continue if button_continue.visible else button_start).grab_focus()
 		_sync_account_state.call_deferred())
-
-
-## 选择标记滑到获得焦点的按钮左侧
-func _move_marker(button: Button) -> void:
-	if _starting or not _title_active or not _menu_ready:
-		return
-	var target := Vector2(MARKER_OFFSET_X, button.position.y + button.size.y * 0.5)
-	marker.visible = true
-	if _marker_tween:
-		_marker_tween.kill()
-	if not _marker_placed:
-		_marker_placed = true
-		marker.position = target
-		return
-	_marker_tween = title_ui.create_tween()
-	_marker_tween.tween_property(marker, "position", target, 0.15) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func start_game() -> void:
 	if _starting or not _menu_ready or _has_title_modal():
 		return
+	var overwrite := _current_campaign_autosave()
+	if not overwrite.is_empty():
+		_new_run_profile_id = SaveManager.profile_id
+		_new_run_save_id = str(overwrite.get("id", ""))
+		var message := "The next autosave will replace your current checkpoint for this campaign.\n\n%s" % _checkpoint_caption(overwrite)
+		_show_save_prompt("START A NEW RUN?", message, true)
+		return
+	_begin_new_run()
+
+
+func _begin_new_run() -> void:
+	if _starting or not _menu_ready or _has_title_modal():
+		return
 	_starting = true
 	play_audio(button_press_audio)
-	# 回旋镖横向飞出屏幕，然后再开始加载关卡
-	if _marker_tween:
-		_marker_tween.kill()
-	_marker_tween = title_ui.create_tween()
-	_marker_tween.tween_property(marker, "position:x", marker.position.x + MARKER_FLY_DISTANCE, MARKER_FLY_TIME) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	await _marker_tween.finished
 	LevelManager.start_new_game()
+
+
+func continue_game() -> void:
+	if _starting or not _menu_ready or _has_title_modal() or not button_continue.visible:
+		return
+	var expected_id := _continue_save_id
+	var expected_profile := _continue_profile_id
+	if expected_id.is_empty() or SaveManager.profile_id != expected_profile:
+		_continue_notice("The autosave changed or the account switched. Open Saved Games to choose a save.")
+		return
+	var current := _find_save(expected_id)
+	if current.is_empty() or not current.get("valid", false) or not current.get("automatic", false):
+		_continue_notice("This autosave is no longer available. Open Saved Games to review your saves.")
+		return
+	if not SaveManager.load_game(expected_id):
+		_continue_notice("Could not load this save: %s" % SaveManager.last_error)
+		return
+	_starting = true
 
 
 func quit_game() -> void:
@@ -200,7 +241,7 @@ func open_settings() -> void:
 		return
 	_settings_open = true
 	title_ui.process_mode = Node.PROCESS_MODE_DISABLED
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = true
 
 
@@ -211,7 +252,7 @@ func open_saved_games() -> void:
 		return
 	_saved_open = true
 	title_ui.process_mode = Node.PROCESS_MODE_DISABLED
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = true
 
 
@@ -220,7 +261,7 @@ func _on_settings_closed() -> void:
 		return
 	_settings_open = false
 	title_ui.process_mode = Node.PROCESS_MODE_INHERIT
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = false
 	_sync_account_state.call_deferred()
 
@@ -229,7 +270,7 @@ func open_leaderboard() -> void:
 	if _starting or not _menu_ready or _has_title_modal() or not _title_active:
 		return
 	_leaderboard_open = true
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
 		if is_instance_valid(button):
 			button.disabled = true
 	title_ui.process_mode = Node.PROCESS_MODE_DISABLED
@@ -245,7 +286,7 @@ func _on_leaderboard_closed() -> void:
 		return
 	_leaderboard_open = false
 	title_ui.process_mode = Node.PROCESS_MODE_INHERIT
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = false
 	if is_instance_valid(_account_button):
 		_account_button.disabled = not AuthManager.startup_check_complete
@@ -259,7 +300,7 @@ func _on_saved_games_closed() -> void:
 		return
 	_saved_open = false
 	title_ui.process_mode = Node.PROCESS_MODE_INHERIT
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = false
 	button_saved.grab_focus()
 	_sync_account_state.call_deferred()
@@ -274,9 +315,6 @@ func _build_account_entry() -> void:
 	_account_button.offset_top = 12.0
 	_account_button.offset_bottom = 38.0
 	_account_button.text = "GUEST"
-	var account_font := SystemFont.new()
-	account_font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial", "sans-serif"])
-	_account_button.add_theme_font_override("font", account_font)
 	_account_button.add_theme_font_size_override("font_size", 10)
 	_account_button.clip_text = true
 	_account_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -297,6 +335,11 @@ func _refresh_account_button() -> void:
 	if not is_instance_valid(_account_button):
 		return
 	_account_button.text = AuthManager.display_name() if AuthManager.authenticated else ("CHECKING..." if not AuthManager.startup_check_complete else "GUEST")
+	if AuthManager.authenticated:
+		_account_button.add_theme_font_override("font", DungeonTheme.BODY_FONT)
+	else:
+		_account_button.remove_theme_font_override("font")
+	_account_button.add_theme_font_size_override("font_size", 12 if AuthManager.authenticated else 10)
 	if not AuthManager.authenticated and CloudSaveManager.is_account_context():
 		_account_button.text = "OFFLINE"
 	_account_button.disabled = not _menu_ready or not AuthManager.startup_check_complete or _starting or _has_title_modal()
@@ -308,7 +351,7 @@ func _open_account() -> void:
 	AuthManager.startup_prompt_handled = true
 	_account_was_authenticated = AuthManager.authenticated
 	_account_open = true
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
 		button.disabled = true
 	title_ui.process_mode = Node.PROCESS_MODE_DISABLED
 	_account_panel.open()
@@ -319,18 +362,190 @@ func _on_account_closed() -> void:
 		return
 	_account_open = false
 	title_ui.process_mode = Node.PROCESS_MODE_INHERIT
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit, _account_button]:
 		button.disabled = false
 	_refresh_account_button()
-	if AuthManager.authenticated:
+	if is_instance_valid(_account_button) and not _account_button.disabled:
 		_account_button.grab_focus()
 	else:
-		button_start.grab_focus()
+		(button_continue if button_continue.visible else button_start).grab_focus()
 	_sync_account_state.call_deferred()
 
 
 func _queue_account_sync(_value: bool = false) -> void:
 	_sync_account_state.call_deferred()
+	_queue_saves_refresh()
+
+
+func _queue_saves_refresh() -> void:
+	if _refresh_queued:
+		return
+	_refresh_queued = true
+	_refresh_continue_deferred.call_deferred()
+
+
+func _refresh_continue_deferred() -> void:
+	_refresh_queued = false
+	_refresh_continue_entry()
+
+
+func _refresh_continue_entry() -> void:
+	if not is_instance_valid(button_continue):
+		return
+	if LevelManager.practice_mode:
+		button_continue.hide()
+		_update_menu_focus_chain()
+		return
+	_continue_save_id = ""
+	_continue_profile_id = SaveManager.profile_id
+	button_continue.text = "CONTINUE"
+	for save in SaveManager.list_saves():
+		if save.get("valid", false) and save.get("automatic", false):
+			_continue_save_id = str(save.get("id", ""))
+			button_continue.text = "CONTINUE  ·  " + _checkpoint_caption(save)
+			break
+	button_continue.visible = not _continue_save_id.is_empty()
+	button_continue.disabled = not _menu_ready or _starting or _has_title_modal()
+	if button_continue.visible:
+		button_continue.add_theme_font_size_override("font_size", 9)
+	button_start.text = "NEW RUN"
+	button_continue.theme_type_variation = &"PrimaryAction" if button_continue.visible else &"SecondaryAction"
+	button_start.theme_type_variation = &"SecondaryAction" if button_continue.visible else &"PrimaryAction"
+	_update_menu_focus_chain()
+	if _menu_ready and not button_continue.visible and get_viewport().gui_get_focus_owner() == button_continue:
+		button_start.grab_focus()
+
+
+func _update_menu_focus_chain() -> void:
+	if not is_instance_valid(button_start):
+		return
+	var buttons: Array[Button] = []
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+		if button.visible:
+			buttons.append(button)
+	for index in buttons.size():
+		var button := buttons[index]
+		button.focus_neighbor_top = buttons[(index + buttons.size() - 1) % buttons.size()].get_path()
+		button.focus_neighbor_left = buttons[(index + buttons.size() - 1) % buttons.size()].get_path()
+		button.focus_neighbor_bottom = buttons[(index + 1) % buttons.size()].get_path()
+		button.focus_neighbor_right = buttons[(index + 1) % buttons.size()].get_path()
+	if is_instance_valid(_account_button) and not buttons.is_empty():
+		buttons[0].focus_neighbor_top = _account_button.get_path()
+		buttons[0].focus_neighbor_left = _account_button.get_path()
+
+
+func _find_save(id: String) -> Dictionary:
+	for save in SaveManager.list_saves():
+		if str(save.get("id", "")) == id:
+			return save
+	return {}
+
+
+func _checkpoint_caption(save: Dictionary) -> String:
+	var encounter := "BOSS" if save.get("kind", "") == "boss" else "WAVE %d" % int(save.get("wave", 1))
+	return "%s  ·  %s" % [str(save.get("stage_name", "")), encounter]
+
+
+func _current_campaign_autosave() -> Dictionary:
+	if LevelManager.practice_mode:
+		return {}
+	for save in SaveManager.list_saves():
+		if save.get("valid", false) and save.get("automatic", false) and int(save.get("campaign_version", 0)) == StageData.CURRENT_VERSION:
+			return save
+	return {}
+
+
+func _build_save_prompt() -> void:
+	_save_prompt = Control.new()
+	_save_prompt.name = "SavePrompt"
+	_save_prompt.theme = SKIN.make_theme()
+	_save_prompt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_save_prompt.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	$CanvasLayer.add_child(_save_prompt)
+	var dim := ColorRect.new()
+	dim.color = Color(SKIN.SHADOW, 0.78)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_save_prompt.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_save_prompt.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.x = 280
+	center.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 8)
+	panel.add_child(content)
+	_save_prompt_heading = Label.new()
+	_save_prompt_heading.add_theme_font_override("font", SKIN.HEADING_FONT)
+	_save_prompt_heading.add_theme_font_size_override("font_size", 18)
+	content.add_child(_save_prompt_heading)
+	_save_prompt_body = Label.new()
+	_save_prompt_body.custom_minimum_size.x = 254
+	_save_prompt_body.add_theme_font_size_override("font_size", 11)
+	_save_prompt_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(_save_prompt_body)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 6)
+	content.add_child(buttons)
+	_save_prompt_cancel = Button.new()
+	_save_prompt_cancel.text = "CANCEL"
+	_save_prompt_cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_save_prompt_cancel.pressed.connect(_close_save_prompt.bind(button_start))
+	buttons.add_child(_save_prompt_cancel)
+	_save_prompt_action = Button.new()
+	_save_prompt_action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_save_prompt_action.pressed.connect(_submit_save_prompt)
+	buttons.add_child(_save_prompt_action)
+	SKIN.add_focus_marker(_save_prompt_cancel)
+	SKIN.add_focus_marker(_save_prompt_action)
+	_save_prompt_escape = Shortcut.new()
+	var escape_event := InputEventAction.new()
+	escape_event.action = &"ui_cancel"
+	_save_prompt_escape.events = [escape_event]
+	_save_prompt_cancel.shortcut = _save_prompt_escape
+	_save_prompt.hide()
+
+
+func _show_save_prompt(heading: String, message: String, confirmation: bool) -> void:
+	_save_prompt_heading.text = heading
+	_save_prompt_body.text = message
+	_save_prompt_cancel.visible = confirmation
+	_save_prompt_action.text = "START NEW RUN" if confirmation else "OK"
+	_save_prompt_action.shortcut = null if confirmation else _save_prompt_escape
+	_save_prompt.show()
+	_set_title_controls_locked(true)
+	var initial := _save_prompt_cancel if confirmation else _save_prompt_action
+	initial.grab_focus()
+
+
+func _close_save_prompt(return_to: Button) -> void:
+	_save_prompt.hide()
+	_set_title_controls_locked(false)
+	return_to.grab_focus()
+
+
+func _submit_save_prompt() -> void:
+	if not _save_prompt_cancel.visible:
+		_close_save_prompt(button_saved)
+		return
+	_close_save_prompt(button_start)
+	_confirm_new_run()
+
+
+func _confirm_new_run() -> void:
+	if SaveManager.profile_id != _new_run_profile_id:
+		_continue_notice("The account changed. No new run was started.")
+		return
+	var current := _current_campaign_autosave()
+	if str(current.get("id", "")) != _new_run_save_id:
+		_continue_notice("The autosave changed. Review Saved Games before starting a new run.")
+		return
+	_begin_new_run()
+
+
+func _continue_notice(message: String) -> void:
+	_queue_saves_refresh()
+	_show_save_prompt("SAVE UNAVAILABLE", message, false)
 
 
 func _sync_account_state() -> void:
@@ -349,12 +564,11 @@ func _sync_account_state() -> void:
 		return
 	if AuthManager.authenticated:
 		AuthManager.startup_prompt_handled = true
-	elif not LevelManager.tutorial_preview and not AuthManager.startup_prompt_handled:
-		_open_account()
+	# 登录只由玩家主动打开；游客可直接开始，新会话静默恢复。
 
 
 func _has_title_modal() -> bool:
-	return _settings_open or _saved_open or _leaderboard_open or _account_open or _update_open
+	return _settings_open or _saved_open or _leaderboard_open or _account_open or _update_open or (is_instance_valid(_save_prompt) and _save_prompt.visible)
 
 
 func _build_update_dialog() -> void:
@@ -377,14 +591,14 @@ func _try_show_update() -> bool:
 	_update_open = true
 	_update_target = target
 	_update_return_focus = get_viewport().gui_get_focus_owner()
-	_set_update_menu_locked(true)
+	_set_title_controls_locked(true)
 	_update_dialog.offer(target, str(status.get("notes", "")))
 	return true
 
 
-func _set_update_menu_locked(locked: bool) -> void:
+func _set_title_controls_locked(locked: bool) -> void:
 	title_ui.process_mode = Node.PROCESS_MODE_DISABLED if locked else Node.PROCESS_MODE_INHERIT
-	for button in [button_start, button_saved, button_leaderboard, button_settings, button_quit]:
+	for button in [button_continue, button_start, button_saved, button_leaderboard, button_settings, button_quit]:
 		button.disabled = locked
 	_refresh_account_button()
 
@@ -457,7 +671,7 @@ func _defer_update() -> void:
 	_update_open = false
 	_update_requested = false
 	_update_dialog.hide()
-	_set_update_menu_locked(false)
+	_set_title_controls_locked(false)
 	if is_instance_valid(_update_return_focus):
 		_update_return_focus.grab_focus()
 	else:

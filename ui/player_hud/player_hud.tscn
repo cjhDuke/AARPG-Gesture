@@ -16,23 +16,12 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="VitalsLabel" type="Label" parent="Control"]
-layout_mode = 0
-offset_left = 356.0
-offset_top = 5.0
-offset_right = 444.0
-offset_bottom = 17.0
-mouse_filter = 2
-theme_override_font_sizes/font_size = 10
-text = "VITALS"
-horizontal_alignment = 1
-
 [node name="HFlowContainer" type="HFlowContainer" parent="Control" unique_id=96765647]
 layout_mode = 0
-offset_left = 362.0
-offset_top = 18.0
-offset_right = 438.0
-offset_bottom = 29.0
+offset_left = 354.0
+offset_top = 6.0
+offset_right = 446.0
+offset_bottom = 17.0
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 2
 alignment = 1

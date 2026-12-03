@@ -12,7 +12,7 @@
 
 - `ui/theme/dungeon_theme.gd`（DungeonTheme）提供统一字体、颜色、THEME 和 `panel(selected)`／`draw_panel()`；`dungeon_theme.tres` 统一 Button 状态、PanelContainer、Label，并由 `project.godot` 的 `gui/theme/custom` 全局接入。
 - `panel/selected/hover/pressed/disabled.png` 是程序绘制的 16×16 原生像素九宫格，不是素材包宣传图；共享 StyleBox 作为只读资源使用。
-- 标题字体 `ui/fonts/dungeon_font.ttf` 原样复制自 `D:\文件\AARPG Resource\Assets\DungeonFont.ttf`；PSI HAND 使用 48px，按逐字宽度与阴影居中。其导入关闭抗锯齿、hinting 和 subpixel，oversampling=1。正文继续使用 `ui/fonts/abaddon_light.ttf`，主题默认 12px。两款字体均无中文字形，游戏文案保持英文。
+- 早期装饰标题使用素材包中的 `ui/fonts/dungeon_font.ttf`，导入关闭抗锯齿、hinting 和 subpixel。当前 PSIHAND 主菜单字标使用项目内点阵，正文与中文回退见 [UI 模块记忆](../ai/ui-art.md#标题字标)。
 - 标题显式接入 Theme，保留原地牢小剧场、ALWAYS 动画父节点、落字／跳过、回旋镖选择标记、START → load_new_level、QUIT 和练习标记。
 
 ## 已接入素材映射

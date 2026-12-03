@@ -8,13 +8,9 @@ func _ready() -> void:
 	$Control.theme = DungeonTheme.THEME
 	var frame := Panel.new()
 	frame.position = Vector2( 352, 4 )
-	frame.size = Vector2( 96, 46 )
+	frame.size = Vector2( 96, 36 )
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = DungeonTheme.BACKGROUND
-	style.border_color = DungeonTheme.GOLD
-	style.set_border_width_all( 1 )
-	frame.add_theme_stylebox_override( "panel", style )
+	frame.add_theme_stylebox_override( "panel", preload("res://ui/settings/settings_theme.gd").inset() )
 	$Control.add_child( frame )
 	$Control.move_child( frame, 0 )
 	for child in $Control/HFlowContainer.get_children():

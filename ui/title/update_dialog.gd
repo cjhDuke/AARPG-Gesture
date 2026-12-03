@@ -4,6 +4,8 @@ signal update_pressed
 signal later_pressed
 signal cancel_pressed
 
+const SKIN := preload("res://ui/settings/settings_theme.gd")
+
 var _heading: Label
 var _version: Label
 var _notes: RichTextLabel
@@ -20,15 +22,17 @@ func _ready() -> void:
 	layer = 35
 	visible = false
 	var dim := ColorRect.new()
-	dim.color = Color(0.025, 0.016, 0.02, 0.78)
+	dim.color = Color(SKIN.SHADOW, 0.78)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	var center := CenterContainer.new()
+	center.theme = SKIN.make_theme()
+	center.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = 292.0
-	panel.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	panel.add_theme_stylebox_override("panel", SKIN.panel())
 	center.add_child(panel)
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 8)
@@ -36,7 +40,7 @@ func _ready() -> void:
 
 	_heading = Label.new()
 	_heading.add_theme_font_size_override("font_size", 18)
-	_heading.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+	_heading.add_theme_font_override("font", SKIN.HEADING_FONT)
 	content.add_child(_heading)
 	_version = Label.new()
 	_version.add_theme_font_size_override("font_size", 11)
@@ -46,10 +50,9 @@ func _ready() -> void:
 	_notes.custom_minimum_size.y = 67.0
 	_notes.bbcode_enabled = false
 	_notes.selection_enabled = true
-	var notes_font := SystemFont.new()
-	notes_font.font_names = PackedStringArray(["Segoe UI", "Microsoft YaHei UI", "sans-serif"])
-	_notes.add_theme_font_override("normal_font", notes_font)
-	_notes.add_theme_font_size_override("normal_font_size", 11)
+	_notes.add_theme_font_override("normal_font", DungeonTheme.BODY_FONT)
+	_notes.add_theme_font_size_override("normal_font_size", 12)
+	_notes.add_theme_color_override("default_color", SKIN.TEXT)
 	content.add_child(_notes)
 	_message = Label.new()
 	_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -59,6 +62,9 @@ func _ready() -> void:
 	_progress.custom_minimum_size.y = 15.0
 	_progress.max_value = 100.0
 	_progress.add_theme_font_size_override("font_size", 10)
+	_progress.add_theme_stylebox_override("background", center.theme.get_stylebox("slider", "HSlider"))
+	_progress.add_theme_stylebox_override("fill", center.theme.get_stylebox("grabber_area", "HSlider"))
+	_progress.add_theme_color_override("font_color", SKIN.TEXT)
 	content.add_child(_progress)
 
 	var actions := HBoxContainer.new()
@@ -66,6 +72,10 @@ func _ready() -> void:
 	content.add_child(actions)
 	_update = _action(actions, "UpdateAndStart", "UPDATE & START", func() -> void: update_pressed.emit())
 	_retry = _action(actions, "Retry", "RETRY", func() -> void: update_pressed.emit())
+	_update.theme_type_variation = &"PrimaryAction"
+	_retry.theme_type_variation = &"PrimaryAction"
+	SKIN.add_focus_marker(_update)
+	SKIN.add_focus_marker(_retry)
 	_later = _action(actions, "Later", "LATER", func() -> void: later_pressed.emit())
 	_cancel = _action(actions, "Cancel", "CANCEL", func() -> void: cancel_pressed.emit())
 

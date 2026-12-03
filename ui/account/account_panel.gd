@@ -1,8 +1,9 @@
 extends CanvasLayer
 
+const SettingsTheme = preload("res://ui/settings/settings_theme.gd")
+
 signal closed
 
-var _font: SystemFont
 var _root: Control
 var _panel: Panel
 var _content: VBoxContainer
@@ -39,7 +40,22 @@ var _error_ok: Button
 var _error_cancel: Button
 var _error_return_focus: Control
 var _error_confirm_callback: Callable
-var _save_storage_note: Label
+var _guest_button: Button
+var _email_error: Label
+var _password_error: Label
+var _confirm_error: Label
+var _code_error: Label
+var _username_error: Label
+var _profile_error: Label
+var _field_errors: Dictionary = {}
+var _field_labels: Dictionary = {}
+var _title_label: Label
+var _footer: VBoxContainer
+var _footer_options: HBoxContainer
+var _credentials_row: HBoxContainer
+var _password_column: VBoxContainer
+var _confirm_column: VBoxContainer
+var _scroll: ScrollContainer
 const PASSWORD_MIN_LENGTH := 8
 const PASSWORD_MAX_LENGTH := 128
 const FADE_IN_SECONDS := 0.28
@@ -47,8 +63,6 @@ const FADE_IN_SECONDS := 0.28
 func _ready() -> void:
 	layer = 30
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_font = SystemFont.new()
-	_font.font_names = PackedStringArray(["Arial", "sans-serif"])
 	_build()
 	visible = false
 	AuthManager.request_finished.connect(_on_request_finished)
@@ -66,10 +80,11 @@ func open() -> void:
 	visible = true
 	_mode = "LOGIN"
 	_clear_sensitive()
+	_clear_field_errors()
 	if AuthManager.authenticated:
 		_profile_name.text = AuthManager.username
 	else:
-		_status.text = AuthManager.last_error if not AuthManager.last_error.is_empty() else "Sign in, or close this window to play as a guest."
+		_status.text = AuthManager.last_error
 	_refresh()
 	_root.modulate.a = 0.0
 	_fade_tween = _root.create_tween()
@@ -132,113 +147,170 @@ func _build() -> void:
 	_root.add_child(shade)
 	_panel = Panel.new()
 	_panel.name = "Panel"
-	_panel.theme = DungeonTheme.THEME
-	_panel.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	_panel.theme = SettingsTheme.make_theme()
+	_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_panel.add_theme_stylebox_override("panel", SettingsTheme.panel())
 	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.position = Vector2(-220, -121)
-	_panel.size = Vector2(440, 242)
+	_panel.position = Vector2(-175, -130)
+	_panel.size = Vector2(350, 260)
 	_root.add_child(_panel)
-	var scroll := ScrollContainer.new()
-	scroll.name = "Scroll"
-	scroll.position = Vector2(12, 10)
-	scroll.size = Vector2(416, 222)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_panel.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.name = "Scroll"
+	_scroll.position = Vector2(12, 10)
+	_scroll.size = Vector2(326, 187)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_panel.add_child(_scroll)
 	_content = VBoxContainer.new()
 	_content.name = "Content"
-	_content.custom_minimum_size.x = 400
-	_content.add_theme_constant_override("separation", 3)
-	scroll.add_child(_content)
+	_content.custom_minimum_size.x = 310
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content.add_theme_constant_override("separation", 1)
+	_scroll.add_child(_content)
 	var header := HBoxContainer.new()
 	_content.add_child(header)
-	var title := _label("ACCOUNT", 19, DungeonTheme.GOLD_BRIGHT)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(title)
+	_title_label = _label("SIGN IN", 19, SettingsTheme.TEXT)
+	_title_label.add_theme_font_override("font", SettingsTheme.HEADING_FONT)
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(_title_label)
 	_close_button = _button("X", close)
 	_close_button.custom_minimum_size = Vector2(28, 24)
 	header.add_child(_close_button)
-	_status = _label("", 10, DungeonTheme.MUTED)
+	_status = _label("", 10, SettingsTheme.MUTED)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size.y = 0
 	_content.add_child(_status)
-	var email_row := HBoxContainer.new()
-	_form_rows.append(email_row)
-	_content.add_child(email_row)
-	_email = _line("Email address")
+	_email = _field("EMAIL")
 	_email.max_length = 254
 	_email.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_email.text_changed.connect(_on_email_changed)
-	email_row.add_child(_email)
-	var pw_row := HBoxContainer.new()
-	_form_rows.append(pw_row)
-	_content.add_child(pw_row)
-	var pw_fields := HBoxContainer.new()
-	pw_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pw_row.add_child(pw_fields)
-	_password = _line("Password")
+	_content.add_child(_email)
+	_email_error = _error_label()
+	_content.add_child(_email_error)
+	_credentials_row = HBoxContainer.new()
+	_credentials_row.add_theme_constant_override("separation", 6)
+	_content.add_child(_credentials_row)
+	_password_column = VBoxContainer.new()
+	_password_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_password_column.add_theme_constant_override("separation", 1)
+	_credentials_row.add_child(_password_column)
+	_confirm_column = VBoxContainer.new()
+	_confirm_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_confirm_column.add_theme_constant_override("separation", 1)
+	_credentials_row.add_child(_confirm_column)
+	_password = _field("PASSWORD", _password_column)
 	_password.max_length = 128
 	_password.secret = true
+	_password.tooltip_text = "Use 8-128 characters. Uppercase, lowercase and numbers are allowed."
 	_password.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sensitive_controls.append(_password)
-	pw_fields.add_child(_password)
-	_confirm = _line("Confirm password")
+	var password_row := HBoxContainer.new()
+	password_row.add_child(_password)
+	_password_toggle = _button("SHOW", _toggle_password)
+	_password_toggle.custom_minimum_size = Vector2(48, 22)
+	password_row.add_child(_password_toggle)
+	_password_column.add_child(password_row)
+	_password_error = _error_label()
+	_password_column.add_child(_password_error)
+	_confirm = _field("CONFIRM PASSWORD", _confirm_column)
 	_confirm.max_length = 128
 	_confirm.secret = true
+	_confirm.tooltip_text = "Use 8-128 characters. Uppercase, lowercase and numbers are allowed."
 	_confirm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sensitive_controls.append(_confirm)
-	pw_fields.add_child(_confirm)
-	_password_toggle = _button("SHOW", _toggle_password)
-	pw_row.add_child(_password_toggle)
-	_username = _line("Display name (2-24 characters)")
+	_confirm_column.add_child(_confirm)
+	_confirm_error = _error_label()
+	_confirm_column.add_child(_confirm_error)
+	_username = _field("DISPLAY NAME")
 	_username.max_length = 24
 	_sensitive_controls.append(_username)
 	_content.add_child(_username)
-	_code = _line("Verification code")
+	_username_error = _error_label()
+	_content.add_child(_username_error)
+	_code = _field("VERIFICATION CODE")
 	_code.max_length = 6
 	_sensitive_controls.append(_code)
 	var code_row := HBoxContainer.new()
-	_form_rows.append(code_row)
-	_content.add_child(code_row)
 	_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	code_row.add_child(_code)
 	_send_code = _button("SEND CODE", _request_code)
+	_send_code.custom_minimum_size.x = 86
 	code_row.add_child(_send_code)
+	_content.add_child(code_row)
+	_code_error = _error_label()
+	_content.add_child(_code_error)
 	_remember = CheckBox.new()
 	_remember.text = "Remember me on this device"
 	_remember.button_pressed = false
-	_content.add_child(_remember)
-	var actions := HBoxContainer.new()
-	_form_rows.append(actions)
-	_content.add_child(actions)
 	_submit = _button("LOGIN", _submit_form)
 	_submit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(_submit)
 	_mode_button = _button("CREATE ACCOUNT", _cycle_mode)
-	_mode_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(_mode_button)
+	var secondary := HBoxContainer.new()
+	_content.add_child(secondary)
+	_mode_button.text = "CREATE ACCOUNT"
 	_reset_button = _button("FORGOT PASSWORD", _open_reset)
-	_content.add_child(_reset_button)
-	_save_storage_note = _label("Game saves stay on this device. Sign in to sync.", 10, DungeonTheme.PSI)
-	_save_storage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_content.add_child(_save_storage_note)
-	var privacy := _label("Camera stays on this device.", 9, DungeonTheme.MUTED)
-	_content.add_child(privacy)
+	_reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	secondary.add_child(_reset_button)
+	_guest_button = _button("CONTINUE AS GUEST", close)
+	_footer = VBoxContainer.new()
+	_footer.position = Vector2(12, 198)
+	_footer.size = Vector2(326, 55)
+	_footer.add_theme_constant_override("separation", 6)
+	_panel.add_child(_footer)
+	_footer_options = HBoxContainer.new()
+	_footer_options.add_theme_constant_override("separation", 4)
+	_footer.add_child(_footer_options)
+	_remember.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_footer_options.add_child(_remember)
+	_mode_button.custom_minimum_size = Vector2(124, 20)
+	_footer_options.add_child(_mode_button)
+	var footer_actions := HBoxContainer.new()
+	footer_actions.add_theme_constant_override("separation", 6)
+	_footer.add_child(footer_actions)
+	_submit.custom_minimum_size = Vector2(190, 27)
+	_guest_button.custom_minimum_size = Vector2(130, 27)
+	_submit.theme_type_variation = &"PrimaryAction"
+	footer_actions.add_child(_submit)
+	footer_actions.add_child(_guest_button)
 	var logout := _button("LOG OUT", _logout)
 	logout.name = "Logout"
 	_content.add_child(logout)
-	_profile_name = _line("Display name")
+	_profile_name = _field("DISPLAY NAME")
 	_profile_name.max_length = 24
-	_profile_email = _label("", 10, DungeonTheme.MUTED)
+	_profile_email = _label("", 10, SettingsTheme.MUTED)
 	_save_name = _button("SAVE NAME", _save_username)
+	_profile_error = _error_label()
 	_content.add_child(_profile_name)
 	_content.add_child(_profile_email)
+	_content.add_child(_profile_error)
 	_content.add_child(_save_name)
-	_content.move_child(_profile_name, 2)
-	_content.move_child(_profile_email, 3)
-	_content.move_child(_save_name, 4)
+	_content.move_child(_field_labels[_profile_name], 2)
+	_content.move_child(_profile_name, 3)
+	_content.move_child(_profile_email, 4)
+	_content.move_child(_profile_error, 5)
+	_content.move_child(_save_name, 6)
 	for node in _content.get_children():
 		if node is Control:
-			node.theme = DungeonTheme.THEME
+			node.theme = SettingsTheme.make_theme()
+	for button in [_close_button, _password_toggle, _send_code, _submit, _mode_button, _reset_button, _guest_button, logout, _save_name]:
+		SettingsTheme.add_focus_marker(button)
+	_field_errors = {_email: _email_error, _password: _password_error, _confirm: _confirm_error, _code: _code_error, _username: _username_error, _profile_name: _profile_error}
 	_build_error_dialog()
+	_refresh()
+
+func _field(label_text: String, parent: Control = null) -> LineEdit:
+	var label := _label(label_text, 10, SettingsTheme.TEXT)
+	label.add_theme_font_override("font", SettingsTheme.HEADING_FONT)
+	var field_parent := _content if parent == null else parent
+	field_parent.add_child(label)
+	var field := _line("")
+	_field_labels[field] = label
+	return field
+
+func _error_label() -> Label:
+	var label := _label("", 9, SettingsTheme.DANGER)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.visible = false
+	return label
 
 func _build_error_dialog() -> void:
 	_error_overlay = Control.new()
@@ -251,8 +323,8 @@ func _build_error_dialog() -> void:
 	shade.color = Color(0.03, 0.025, 0.035, 0.78)
 	_error_overlay.add_child(shade)
 	var card := PanelContainer.new()
-	card.theme = DungeonTheme.THEME
-	card.add_theme_stylebox_override("panel", DungeonTheme.panel(true))
+	card.theme = SettingsTheme.make_theme()
+	card.add_theme_stylebox_override("panel", SettingsTheme.panel())
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	card.position = Vector2(-164, -72)
 	card.size = Vector2(328, 144)
@@ -264,11 +336,10 @@ func _build_error_dialog() -> void:
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 10)
 	margin.add_child(content)
-	var heading := _label("CHECK YOUR DETAILS", 17, DungeonTheme.GOLD_BRIGHT)
+	var heading := _label("LOG OUT?", 17, SettingsTheme.TEXT)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(heading)
-	_error_message = _label("", 12, DungeonTheme.TEXT)
-	_error_message.add_theme_font_override("font", _font)
+	_error_message = _label("", 12, SettingsTheme.TEXT)
 	_error_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_error_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_error_message.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -289,18 +360,29 @@ func _build_error_dialog() -> void:
 	dialog_actions.add_child(_error_cancel)
 	_error_overlay.visible = false
 	_error_cancel.visible = false
+	SettingsTheme.add_focus_marker(_error_ok)
+	SettingsTheme.add_focus_marker(_error_cancel)
 
 func _show_error(message: String, field: Control = null) -> void:
-	_status.text = message
-	_error_message.text = message
-	_error_return_focus = field if is_instance_valid(field) else get_viewport().gui_get_focus_owner()
-	_error_confirm_callback = Callable()
-	_error_ok.text = "OK"
-	_error_cancel.visible = false
-	_configure_error_dialog_focus(false)
-	_panel.process_mode = Node.PROCESS_MODE_DISABLED
-	_error_overlay.visible = true
-	_error_ok.grab_focus()
+	_status.text = ""
+	_status.visible = false
+	_clear_field_errors()
+	if is_instance_valid(field) and _field_errors.has(field):
+		var error_label: Label = _field_errors[field]
+		error_label.text = message
+		error_label.visible = true
+		field.grab_focus()
+		await get_tree().process_frame
+		if is_instance_valid(field):
+			$Root/Panel/Scroll.ensure_control_visible(field)
+	else:
+		_status.text = message
+
+func _clear_field_errors() -> void:
+	for field in _field_errors:
+		var label: Label = _field_errors[field]
+		label.text = ""
+		label.visible = false
 
 func _dismiss_error(restore_focus: bool = true) -> void:
 	_error_overlay.visible = false
@@ -356,7 +438,6 @@ func _line(placeholder: String) -> LineEdit:
 	var field := LineEdit.new()
 	field.placeholder_text = placeholder
 	field.custom_minimum_size.y = 22
-	field.add_theme_font_override("font", _font)
 	field.add_theme_font_size_override("font_size", 12)
 	return field
 
@@ -369,17 +450,25 @@ func _button(value: String, action: Callable) -> Button:
 
 func _refresh() -> void:
 	var logged := AuthManager.authenticated
-	var cloud: Node = get_node_or_null("/root/CloudSaveManager")
-	var account_context := cloud != null and bool(cloud.call("is_account_context"))
-	_save_storage_note.text = "Signed-in saves sync to your account. Guest saves stay on this device." if account_context else "Game saves stay on this device. Sign in to sync."
-	for row in _form_rows:
-		row.visible = not logged
+	var body_height := 133.0 if logged else (187.0 if _mode == "REGISTER" else 150.0)
+	var frame_height := body_height + (24.0 if logged else 73.0)
+	_panel.offset_top = -frame_height * 0.5
+	_panel.offset_bottom = frame_height * 0.5
+	_scroll.size.y = body_height
+	_footer.position.y = _scroll.position.y + body_height + 1.0
+	_status.visible = not _status.text.is_empty()
 	for c in [_email, _password, _confirm, _code, _remember, _submit, _mode_button, _send_code, _password_toggle, _reset_button, _username]:
 		c.visible = not logged
+		if c is Control and c in [_email, _password, _confirm, _code, _username]:
+			var label: Label = _field_labels.get(c)
+			if label != null:
+				label.visible = not logged
 	$Root/Panel/Scroll/Content/Logout.visible = logged
 	_profile_name.visible = logged
+	_field_labels[_profile_name].visible = logged
 	_profile_email.visible = logged
 	_save_name.visible = logged
+	_footer.visible = not logged
 	if logged:
 		_profile_email.text = AuthManager.mask_email()
 		_profile_name.editable = not AuthManager.busy
@@ -396,18 +485,30 @@ func _refresh() -> void:
 	_submit.disabled = AuthManager.busy
 	_send_code.disabled = AuthManager.busy or _countdown > 0 or _email.text.strip_edges().is_empty()
 	_password_toggle.disabled = AuthManager.busy
-	_confirm.visible = _mode in ["REGISTER", "RESET"]
-	_username.visible = _mode == "REGISTER"
-	_code.visible = _mode in ["REGISTER", "RESET"]
+	_set_field_visible(_confirm, _mode in ["REGISTER", "RESET"])
+	_set_field_visible(_username, _mode == "REGISTER")
+	_set_field_visible(_code, _mode in ["REGISTER", "RESET"])
 	_send_code.visible = _mode in ["REGISTER", "RESET"]
 	_remember.visible = _mode in ["LOGIN", "REGISTER"]
 	_reset_button.visible = _mode == "LOGIN"
 	_submit.text = _mode
+	_title_label.text = "SIGN IN" if _mode == "LOGIN" else ("CREATE ACCOUNT" if _mode == "REGISTER" else "RESET PASSWORD")
+	_password_column.visible = not logged
+	_confirm_column.visible = not logged and _mode in ["REGISTER", "RESET"]
 	_mode_button.text = "CREATE ACCOUNT" if _mode == "LOGIN" else "BACK TO LOGIN"
 	if _countdown > 0:
 		_send_code.text = "WAIT %ds" % _countdown
 	else:
 		_send_code.text = "SEND CODE"
+
+func _set_field_visible(field: LineEdit, shown: bool) -> void:
+	field.visible = shown
+	var label: Label = _field_labels.get(field)
+	if label != null:
+		label.visible = shown
+	var error_label: Label = _field_errors.get(field)
+	if error_label != null and not error_label.text.is_empty():
+		error_label.visible = shown
 
 func _cycle_mode() -> void:
 	if _mode == "LOGIN":
@@ -419,7 +520,8 @@ func _cycle_mode() -> void:
 		_pending_code_email = ""
 		_pending_code_purpose = ""
 	_clear_sensitive()
-	_status.text = "Password: 8-128 characters; A-Z, a-z and 0-9 are all allowed."
+	_clear_field_errors()
+	_status.text = ""
 	_refresh()
 
 func _open_reset() -> void:
@@ -431,7 +533,8 @@ func _open_reset() -> void:
 		_pending_code_email = ""
 		_pending_code_purpose = ""
 	_clear_sensitive()
-	_status.text = "Enter your email and request a reset code."
+	_clear_field_errors()
+	_status.text = ""
 	_refresh()
 
 func _request_code() -> void:
@@ -447,6 +550,7 @@ func _request_code() -> void:
 	_pending_code_email = addr
 	_pending_code_purpose = purpose
 	_status.text = "Sending verification code…"
+	_status.visible = true
 	AuthManager.send_code(addr, purpose)
 
 func _submit_form() -> void:
@@ -464,6 +568,7 @@ func _submit_form() -> void:
 			_show_error("Enter your password.", _password)
 			return
 		_status.text = "Working…"
+		_status.visible = true
 		AuthManager.login(addr, _password.text, _remember.button_pressed)
 	elif _mode == "REGISTER":
 		if not _valid_username(_username.text):
@@ -476,6 +581,7 @@ func _submit_form() -> void:
 			_show_error("Request a registration code for this email, then enter its 6 digits.", _code)
 			return
 		_status.text = "Working…"
+		_status.visible = true
 		AuthManager.register_account(addr, _password.text, _challenge_id, _code.text.strip_edges(), _remember.button_pressed, _username.text.strip_edges())
 	else:
 		if _password.text != _confirm.text:
@@ -485,6 +591,7 @@ func _submit_form() -> void:
 			_show_error("Request a password reset code for this email, then enter its 6 digits.", _code)
 			return
 		_status.text = "Working…"
+		_status.visible = true
 		AuthManager.reset_password(addr, _password.text, _challenge_id, _code.text.strip_edges())
 
 func _valid_challenge(addr: String, purpose: String) -> bool:
@@ -531,7 +638,14 @@ func _on_request_finished(operation: String, ok: bool, message: String, data: Di
 			_mode = "LOGIN"
 	_refresh()
 	if not ok and operation in ["email_codes", "update_profile", "register", "login", "password_reset", "logout"]:
-		_show_error(_status.text if not _status.text.is_empty() else "Request failed. Please try again.", _error_field(operation, data))
+		var message_text := _status.text if not _status.text.is_empty() else "Request failed. Please try again."
+		var error_data: Variant = data.get("error", {})
+		var error_code := str(error_data.get("code", "")) if error_data is Dictionary else ""
+		if error_code in ["invalid_email", "invalid_code", "invalid_code_input", "invalid_username"]:
+			_show_error(message_text, _error_field(operation, data))
+		else:
+			_status.text = message_text
+			_scroll.scroll_vertical = 0
 
 func _error_field(operation: String, data: Dictionary) -> Control:
 	var error_data: Variant = data.get("error", {})
@@ -555,11 +669,19 @@ func _on_session_changed() -> void:
 		_refresh()
 
 func _on_email_changed(value: String) -> void:
+	_clear_one_field_error(_email)
 	if value.strip_edges().to_lower() != _challenge_email:
 		_clear_challenge()
 		_pending_code_email = ""
 		_pending_code_purpose = ""
 	_refresh()
+
+func _clear_one_field_error(field: LineEdit) -> void:
+	if not _field_errors.has(field):
+		return
+	var label: Label = _field_errors[field]
+	label.text = ""
+	label.visible = false
 
 func _clear_challenge() -> void:
 	_challenge_id = ""
@@ -603,6 +725,7 @@ func _save_username() -> void:
 		_show_error("Display name must be 2-24 letters, numbers, spaces, _ or -.", _profile_name)
 		return
 	_status.text = "Saving display name…"
+	_status.visible = true
 	AuthManager.update_username(_profile_name.text.strip_edges())
 
 func _logout() -> void:

@@ -508,7 +508,7 @@ func _advance_stage_flow() -> void:
 	if id != _run_id or _ended or not is_inside_tree():
 		return
 	controller.enabled = true
-	hud.show_banner( "STAGE %d - %s" % [ stage + 1, _stage_data["name"] ] )
+	hud.show_banner(stage_name())
 	wave_timer.start( STAGE_BANNER_TIME )
 
 
@@ -540,7 +540,7 @@ func debug_goto_stage( n : int ) -> void:
 	_player.global_position = _stage_entry_position()
 	controller.enabled = true
 	_update_status()
-	hud.show_banner( "STAGE %d - %s" % [ stage + 1, _stage_data["name"] ] )
+	hud.show_banner(stage_name())
 	wave_timer.start( STAGE_BANNER_TIME )
 
 
@@ -640,6 +640,7 @@ func _on_player_died() -> void:
 	if _ended:
 		return
 	_ended = true
+	var finish_location := _result_location(false)
 	RunStats.set_timing_active(false)
 	wave_timer.stop()
 	_clear_rewards()
@@ -652,12 +653,8 @@ func _on_player_died() -> void:
 	PauseMenu.process_mode = Node.PROCESS_MODE_DISABLED
 	_death_fx = DeathFx.new()
 	add_child( _death_fx )
-	_death_fx.finished.connect( _on_death_fx_finished )
+	_death_fx.finished.connect(_end_run.bind(false, finish_location))
 	_death_fx.start( _player )
-
-
-func _on_death_fx_finished() -> void:
-	_end_run( false )
 
 
 ## 结束死亡动效并恢复时间流速（重开、回标题、关卡释放时都会调用，可重复调用）
@@ -669,7 +666,7 @@ func _clear_death_fx() -> void:
 	Engine.time_scale = 1.0
 
 
-func _end_run( victory : bool ) -> void:
+func _end_run(victory: bool, location: String = "") -> void:
 	_ended = true
 	RunStats.finish_run(victory, kills)
 	LeaderboardManager.finish_run(RunStats.get_last_result())
@@ -680,7 +677,24 @@ func _end_run( victory : bool ) -> void:
 	# 结算期间不允许 Esc 打开暂停菜单
 	PauseMenu.process_mode = Node.PROCESS_MODE_DISABLED
 	PlayerHud.hide()
-	hud.show_result( victory, kills, RunStats.best_kills )
+	var finish_location := _result_location(victory) if location.is_empty() else location
+	hud.show_result(victory, finish_location, not practice_encounter_name.is_empty())
+
+
+func _result_location(victory: bool) -> String:
+	if not practice_encounter_name.is_empty():
+		return practice_encounter_name
+	if _is_boss_stage():
+		if victory:
+			return "WIZARD DEFEATED"
+		if is_instance_valid(_boss):
+			return "WIZARD HALL · %s" % _boss.form_title()
+		return stage_name()
+	if victory:
+		return "%s CLEARED" % stage_name()
+	if wave > 0:
+		return "%s · WAVE %d/%d" % [stage_name(), wave, _wave_total()]
+	return stage_name()
 
 
 func _on_retry_pressed() -> void:
@@ -695,7 +709,10 @@ func _on_title_pressed() -> void:
 
 
 func _update_status() -> void:
-	if not practice_encounter_name.is_empty():
-		hud.status_label.text = "%s  KILLS %d" % [ practice_encounter_name, kills ]
+	var has_waves := _wave_total() > 0
+	var custom_encounter := not practice_encounter_name.is_empty()
+	hud.status_label.visible = has_waves or custom_encounter
+	if custom_encounter:
+		hud.set_custom_status("%s  KILLS %d" % [ practice_encounter_name, kills ])
 		return
-	hud.set_status( stage + 1, maxi( wave, 1 ), _wave_total(), kills, RunStats.best_kills )
+	hud.set_status( stage + 1, maxi( wave, 1 ), _wave_total(), kills, RunStats.best_kills, stage_name() )

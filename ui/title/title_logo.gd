@@ -1,5 +1,5 @@
 class_name TitleLogo extends Control
-## 像素大字标题：每个字母是独立的一组 Label（铜棕硬边投影垫在下面、米白字 + 深色描边在上面）。
+## PSIHAND 使用独立的方形点阵字。每个字母保留各自的入场和落地音效。
 ## 入场：字母逐个从上方落下并回弹，每落一个发一次 letter_landed；
 ## 全部落定后整体缓慢上下浮动（约 ±2 像素，周期 2 秒）并发出 intro_finished。
 ## 本节点处于暂停的场景树里，所以要挂在 ALWAYS 的父节点下（CanvasLayer 已是）。
@@ -7,17 +7,36 @@ class_name TitleLogo extends Control
 signal letter_landed( index: int )
 signal intro_finished
 
-@export var text: String = "PSI HAND"
-## 装饰标题使用 DungeonFont，正文由共享主题提供。
-@export var font_size: int = 48
+@export var text: String = "PSIHAND"
+@export var font_size: int = 32
 ## 字母静止时的顶边 y
 @export var rest_y: float = 30.0
-@export var letter_gap: float = 2.0
-@export var shadow_offset: Vector2 = Vector2( 2, 3 )
-@export var face_color: Color = DungeonTheme.GOLD_BRIGHT
-@export var outline_color: Color = DungeonTheme.BACKGROUND
-@export var shadow_color: Color = DungeonTheme.GOLD
+@export var letter_gap: float = 6.0
+@export var shadow_offset := Vector2(1, 2)
+@export var face_color := Color("#D4D7CF")
+@export var outline_color := Color("#141B23")
+@export var shadow_color := Color("#465967")
 @export var outline_size: int = 1
+
+const FALLBACK_FONT := preload("res://ui/fonts/slate_heading.tres")
+const GLYPH_HEIGHT := 8
+## One bit per square. Keep letter strokes and counters aligned to this grid.
+const GLYPHS := {
+	"P": ["111111100", "111111110", "110000011", "110000011",
+		"111111110", "111111100", "110000000", "110000000"],
+	"S": ["011111110", "111111111", "110000000", "111111100",
+		"011111110", "000000011", "111111111", "011111110"],
+	"I": ["1111111", "1111111", "0011100", "0011100",
+		"0011100", "0011100", "1111111", "1111111"],
+	"H": ["110000011", "110000011", "110000011", "111111111",
+		"111111111", "110000011", "110000011", "110000011"],
+	"A": ["001111100", "011111110", "110000011", "110000011",
+		"111111111", "111111111", "110000011", "110000011"],
+	"N": ["110000011", "111000011", "111100011", "110110011",
+		"110011011", "110001111", "110000111", "110000011"],
+	"D": ["111111100", "111111110", "110000011", "110000011",
+		"110000011", "110000011", "111111110", "111111100"],
+}
 
 const DROP_FROM_Y := -90.0
 const DROP_TIME := 0.6
@@ -41,6 +60,8 @@ func _ready() -> void:
 	_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child( _holder )
 	_build()
+	_center_wordmark()
+	resized.connect(_center_wordmark)
 
 
 func _process( delta: float ) -> void:
@@ -59,11 +80,10 @@ func _unhandled_input( event: InputEvent ) -> void:
 
 ## 标题总宽度（屏幕像素），给外部对齐其他元素用
 func get_text_width() -> float:
-	var font := DungeonTheme.TITLE_FONT
 	var total := 0.0
 	for ch in text:
-		total += _advance( font, ch ) + letter_gap
-	return total - letter_gap
+		total += _advance(ch) + letter_gap
+	return maxf(total - letter_gap, 0.0)
 
 
 func play_intro() -> void:
@@ -109,23 +129,42 @@ func _on_intro_done() -> void:
 
 
 func _build() -> void:
-	var font := DungeonTheme.TITLE_FONT
-	var vw := size.x
-	# 测量每个独立字母的实际步进，使硬边阴影也包含在居中范围内。
-	var x: float = roundf( ( vw - get_text_width() - shadow_offset.x ) * 0.5 )
+	var x := 0.0
 	for ch in text:
-		var adv := _advance( font, ch )
 		if ch != " ":
-			var letter := Control.new()
+			var letter := _make_letter(ch)
 			letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			letter.position = Vector2( x, DROP_FROM_Y )
 			letter.visible = false
-			# 先加投影再加字面，字面压在投影上
-			letter.add_child( _make_label( ch, shadow_color, shadow_offset ) )
-			letter.add_child( _make_label( ch, face_color, Vector2.ZERO ) )
 			_holder.add_child( letter )
 			_letters.append( letter )
-		x += adv + letter_gap
+		x += _advance(ch) + letter_gap
+
+
+func _center_wordmark() -> void:
+	_holder.position.x = roundf((size.x - get_text_width() - shadow_offset.x) * 0.5)
+
+
+func _pixel_size() -> int:
+	return maxi(1, roundi(float(font_size) / GLYPH_HEIGHT))
+
+
+func _make_letter(ch: String) -> Control:
+	if GLYPHS.has(ch):
+		var glyph := Glyph.new()
+		glyph.rows = GLYPHS[ch]
+		glyph.pixel_size = _pixel_size()
+		glyph.size = Vector2(_advance(ch), GLYPH_HEIGHT * glyph.pixel_size)
+		glyph.face_color = face_color
+		glyph.outline_color = outline_color
+		glyph.outline_size = outline_size
+		glyph.shadow_color = shadow_color
+		glyph.shadow_offset = shadow_offset
+		return glyph
+	var letter := Control.new()
+	letter.add_child(_make_label(ch, shadow_color, shadow_offset))
+	letter.add_child(_make_label(ch, face_color, Vector2.ZERO))
+	return letter
 
 
 func _make_label( ch: String, color: Color, offset: Vector2 ) -> Label:
@@ -133,7 +172,7 @@ func _make_label( ch: String, color: Color, offset: Vector2 ) -> Label:
 	l.text = ch
 	l.position = offset
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_override( "font", DungeonTheme.TITLE_FONT )
+	l.add_theme_font_override( "font", FALLBACK_FONT )
 	l.add_theme_font_size_override( "font_size", font_size )
 	l.add_theme_color_override( "font_color", color )
 	l.add_theme_color_override( "font_outline_color", outline_color )
@@ -141,7 +180,35 @@ func _make_label( ch: String, color: Color, offset: Vector2 ) -> Label:
 	return l
 
 
-func _advance( font: Font, ch: String ) -> float:
+func _advance(ch: String) -> float:
+	if GLYPHS.has(ch):
+		return GLYPHS[ch][0].length() * _pixel_size()
 	if ch == " ":
 		return roundf( float( font_size ) * 0.4 )
-	return roundf( font.get_string_size( ch, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size ).x )
+	return roundf(FALLBACK_FONT.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+
+
+class Glyph extends Control:
+	var rows: Array
+	var pixel_size: int
+	var face_color: Color
+	var outline_color: Color
+	var outline_size: int
+	var shadow_color: Color
+	var shadow_offset: Vector2
+
+
+	func _draw() -> void:
+		_draw_pixels(shadow_color, shadow_offset, 0)
+		_draw_pixels(outline_color, Vector2.ZERO, outline_size)
+		_draw_pixels(face_color, Vector2.ZERO, 0)
+
+
+	func _draw_pixels(color: Color, offset: Vector2, grow_by: int) -> void:
+		var cell_size := Vector2(pixel_size, pixel_size)
+		for y in rows.size():
+			var row: String = rows[y]
+			for x in row.length():
+				if row[x] == "1":
+					var cell := Rect2(Vector2(x, y) * pixel_size + offset, cell_size)
+					draw_rect(cell.grow(grow_by), color)
