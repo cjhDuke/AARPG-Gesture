@@ -155,6 +155,7 @@ func _ready() -> void:
 
 ## 每局开始：念力回满，结束操控
 func reset() -> void:
+	GestureInput.note_keyboard_guidance()
 	reset_upgrades()
 	_shutdown_control()
 	psi = 1.0
@@ -303,6 +304,10 @@ func _process( delta : float ) -> void:
 		if is_instance_valid( _psi_bar ):
 			_psi_bar.hide_now()
 		return
+	if hand_mode and GestureInput.hand_present:
+		GestureInput.note_hand_guidance()
+	elif not hand_mode and GestureInput.used_hand_recently() and _keyboard_started():
+		GestureInput.note_keyboard_guidance()
 
 	# 回旋镖被外部销毁时，操控也结束（并要求先张开，免得下一帧又飞出去）
 	if guided and not _abilities.has_boomerang():
@@ -372,6 +377,12 @@ func _update_hand_state( delta : float ) -> bool:
 func uses_hand_controls() -> bool:
 	var grace := guided_hand_grace if guided else hand_grace
 	return GestureInput.connected and GestureInput.calibrated 		and (GestureInput.hand_present or _hand_lost_time < grace)
+
+
+func _keyboard_started() -> bool:
+	return (Input.is_action_just_pressed("left") or Input.is_action_just_pressed("right")
+		or Input.is_action_just_pressed("up") or Input.is_action_just_pressed("down")
+		or Input.is_action_just_pressed("ability") or Input.is_action_just_pressed("attack"))
 
 
 ## 想操控但还没在操控：满足条件就起飞（或重新抓住正在返回的回旋镖）

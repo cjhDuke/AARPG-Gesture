@@ -1,12 +1,15 @@
 extends CanvasLayer
 ## 手势调试面板：左上角小窗，显示识别画面和当前手势。
-## 默认是紧凑模式（只有一小块画面，少挡游戏区域）。
+## 紧凑画面随当前训练或真实手势使用出现；完整模式可在游戏中主动查看调试数据。
 ## F1 在 紧凑 / 完整（带文字）/ 隐藏 之间切换，F2 切换阶段 0-3，F3 重新采集背景，F4 切换操作框位置，F5 开始/停止录像。
 
 const PANEL_W := 110
-const COMPACT_SIZE := Vector2(64, 48)
+const SKIN = preload("res://ui/settings/settings_theme.gd")
+const COMPACT_SIZE := Vector2(48, 36)
+const TRAINING_SIZE := Vector2(64, 48)
 const FULL_IMAGE_SIZE := Vector2(PANEL_W, 80)
 const FULL_SIZE := Vector2(PANEL_W, 124)
+const EDGE_PAD := Vector2(3, 3)
 enum Mode { COMPACT, FULL, HIDDEN }
 const FONT_SIZE := 12
 const STAGE_NAMES := ["RAW", "DIFF", "MASK", "MORPH"]
@@ -14,7 +17,7 @@ const STAGE_NAMES := ["RAW", "DIFF", "MASK", "MORPH"]
 var _gi: Node
 var _root: Control
 var _image: TextureRect
-var _offline: Label
+var _placeholder: Label
 var _line_gesture: Label
 var _line_perf: Label
 var _line_stage: Label
@@ -26,20 +29,15 @@ var _bg: Panel
 func _ready() -> void:
 	_gi = get_parent()
 	_root = Control.new()
-	_root.theme = DungeonTheme.THEME
-	# 放左上角：右上角是 PlayerHud 的心形血量
-	_root.position = Vector2(4, 4)
-	_root.size = Vector2(PANEL_W, 124)
+	_root.theme = SKIN.make_theme()
+	_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_root.position = Vector2(7, 7)
 	_ignore(_root)
 	add_child(_root)
 
 	_bg = Panel.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = DungeonTheme.BACKGROUND
-	style.border_color = DungeonTheme.GOLD
-	style.set_border_width_all(1)
-	_bg.add_theme_stylebox_override("panel", style)
-	_bg.position = Vector2(-2, -2)
+	_bg.add_theme_stylebox_override("panel", SKIN.inset())
+	_bg.position = -EDGE_PAD
 	_ignore(_bg)
 	_root.add_child(_bg)
 
@@ -53,31 +51,48 @@ func _ready() -> void:
 	_ignore(_image)
 	_root.add_child(_image)
 
-	_offline = _make_label(Vector2(0, 34), "NO CAMERA")
-	_offline.size.x = PANEL_W
-	_offline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_placeholder = _make_label(Vector2(0, 34), "NO CAMERA")
+	_placeholder.size.x = PANEL_W
+	_placeholder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_line_gesture = _make_label(Vector2(2, 80), "")
 	_line_perf = _make_label(Vector2(2, 94), "")
 	_line_stage = _make_label(Vector2(2, 108), "")
 
 	_gi.state_updated.connect(_on_state)
-	_gi.frame_updated.connect(func(t: ImageTexture) -> void: _image.texture = t)
+	_gi.frame_updated.connect(_on_frame)
 	_gi.connection_changed.connect(_on_connection)
+	get_tree().scene_changed.connect(_apply_mode)
 	_on_connection(_gi.connected)
 	_refresh_stage()
 	_apply_mode()
 
 
-## 紧凑模式只留一小块画面；没连上识别端时整个收起（正上方的提示框会显示 CAMERA OFFLINE）
+func _process(_delta: float) -> void:
+	_update_visibility()
+
+
+func overlay_bottom() -> float:
+	return _root.position.y + _root.size.y + EDGE_PAD.y if _root.visible else 4.0
+
+
+func _update_visibility() -> void:
+	var guidance: bool = _gi.gesture_guidance and (_gi.is_training_overlay()
+		or _gi.used_hand_recently() or _gi.calibrating)
+	_root.visible = _gi.is_play_overlay() and (_mode == Mode.FULL
+		or (_mode == Mode.COMPACT and guidance and _gi.connected and _image.texture != null))
+
+
 func _apply_mode() -> void:
 	var full := _mode == Mode.FULL
-	_root.visible = full or (_mode == Mode.COMPACT and _gi.connected)
-	_root.size = FULL_SIZE if full else COMPACT_SIZE
-	_bg.size = _root.size + Vector2(4, 4)
-	_image.size = FULL_IMAGE_SIZE if full else COMPACT_SIZE
-	_offline.visible = full and not _gi.connected
+	var compact := TRAINING_SIZE if _gi.is_training_overlay() else COMPACT_SIZE
+	_root.size = FULL_SIZE if full else compact
+	_bg.size = _root.size + EDGE_PAD * 2.0
+	_image.size = FULL_IMAGE_SIZE if full else compact
+	_placeholder.visible = full and _image.texture == null
+	_placeholder.text = "WAITING FOR FRAME" if _gi.connected else "NO CAMERA"
 	for l in [_line_gesture, _line_perf, _line_stage]:
 		l.visible = full
+	_update_visibility()
 
 
 func _ignore(c: Control) -> void:
@@ -95,12 +110,18 @@ func _make_label(pos: Vector2, text: String) -> Label:
 	return l
 
 
-func _on_connection(c: bool) -> void:
-	_apply_mode()
-	if not c:
+func _on_frame(texture: ImageTexture) -> void:
+	if _gi.connected and _image.texture != texture:
+		_image.texture = texture
+		_apply_mode()
+
+
+func _on_connection(connected: bool) -> void:
+	if not connected:
 		_image.texture = null
 		_line_gesture.text = ""
 		_line_perf.text = ""
+	_apply_mode()
 
 
 func _on_state(st: Dictionary) -> void:

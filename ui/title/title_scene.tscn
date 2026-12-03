@@ -80,7 +80,7 @@ offset_top = 90.0
 offset_right = 120.0
 offset_bottom = 113.0
 grow_horizontal = 2
-theme_override_colors/font_color = Color(0.718, 0.659, 0.584, 1)
+theme_override_colors/font_color = Color(0.81, 0.84, 0.83, 1)
 theme_override_colors/font_outline_color = Color(0.1, 0.07, 0.12, 1)
 theme_override_constants/outline_size = 1
 text = "GESTURE SURVIVAL"
@@ -99,77 +99,46 @@ layout_mode = 1
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -80.0
+offset_left = -96.0
 offset_top = 112.0
-offset_right = 80.0
-offset_bottom = 214.0
+offset_right = 96.0
+offset_bottom = 222.0
 grow_horizontal = 2
-theme_override_constants/separation = 2
+theme_override_constants/separation = 1
+
+[node name="Button_continue" type="Button" parent="CanvasLayer/Control/Menu"]
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+text = "CONTINUE"
 
 [node name="Button_start" type="Button" parent="CanvasLayer/Control/Menu"]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 18)
 layout_mode = 2
-text = "START"
+text = "NEW RUN"
+
+[node name="SecondarySpacer" type="Control" parent="CanvasLayer/Control/Menu"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
 
 [node name="Button_saved" type="Button" parent="CanvasLayer/Control/Menu"]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 16)
 layout_mode = 2
 text = "SAVED GAMES"
 
 [node name="Button_leaderboard" type="Button" parent="CanvasLayer/Control/Menu"]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 16)
 layout_mode = 2
 text = "LEADERBOARD"
 
 [node name="Button_settings" type="Button" parent="CanvasLayer/Control/Menu"]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 16)
 layout_mode = 2
 text = "SETTINGS"
 
 [node name="Button_quit" type="Button" parent="CanvasLayer/Control/Menu"]
-custom_minimum_size = Vector2(0, 20)
+custom_minimum_size = Vector2(0, 16)
 layout_mode = 2
 text = "QUIT"
-
-[node name="Marker" type="Node2D" parent="CanvasLayer/Control/Menu"]
-script = ExtResource("11_boom")
-
-[node name="HintLabel" type="Label" parent="CanvasLayer/Control"]
-modulate = Color(1, 1, 1, 0.85)
-layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -240.0
-offset_top = -39.0
-offset_right = 240.0
-offset_bottom = -27.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_font_sizes/font_size = 10
-text = "ARROWS: SELECT   ENTER: CONFIRM"
-horizontal_alignment = 1
-
-[node name="HintLabel2" type="Label" parent="CanvasLayer/Control"]
-modulate = Color(1, 1, 1, 1)
-layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -240.0
-offset_top = -24.0
-offset_right = 240.0
-offset_bottom = -12.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_colors/font_color = Color(0.718, 0.659, 0.584, 1)
-theme_override_font_sizes/font_size = 8
-text = "IN GAME  OPEN: MOVE  FIST: BOOMERANG  F3 RESCAN  F4 BOX"
-horizontal_alignment = 1
 
 [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="." unique_id=1458170155]
 max_polyphony = 4

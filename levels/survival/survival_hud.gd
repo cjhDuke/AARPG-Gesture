@@ -1,23 +1,31 @@
 class_name SurvivalHud extends CanvasLayer
-## 生存模式的界面：底部状态行、WAVE 提示、胜负结算面板（念力条在主角头顶，见 psi_bar.gd）
+## 生存模式的界面：角落关卡标签、WAVE 提示、胜负结算面板（念力条在主角头顶，见 psi_bar.gd）
 
 signal retry_pressed
 signal title_pressed
 signal item_used( kind : int )
 var bag_provider : Callable
 
+const SLATE := preload("res://ui/settings/settings_theme.gd")
+
 @onready var status_label : Label = %StatusLabel
 @onready var gameplay : Control = $Root/Gameplay
+@onready var banner : CenterContainer = %Banner
 @onready var banner_label : Label = %BannerLabel
 @onready var result_panel : Control = %ResultPanel
+@onready var result_frame : PanelContainer = %ResultFrame
 @onready var result_title : Label = %ResultTitle
-@onready var result_stats : Label = %ResultStats
-@onready var trophy : Sprite2D = %Trophy
+@onready var result_location : Label = %ResultLocation
+@onready var result_buttons : HBoxContainer = %Buttons
+@onready var progress_value : Label = %ProgressValue
+@onready var time_caption : Label = %TimeCaption
+@onready var best_caption : Label = %BestCaption
+@onready var best_value : Label = %BestValue
+@onready var trophy : TextureRect = %Trophy
 @onready var retry_button : Button = %RetryButton
 @onready var title_button : Button = %TitleButton
 @onready var leaderboard_button : Button = %LeaderboardButton
 @onready var ranking_label : Label = %RankingLabel
-@onready var result_extra : Label = %ResultExtra
 @onready var congrats_music : AudioStreamPlayer = %CongratsMusic
 
 ## 已拥有强化的图标行：状态行上方，最多九枚原生 24px 图标。
@@ -27,42 +35,49 @@ const UPGRADE_STEP : float = 27.0
 
 var _upgrade_frame : Panel
 var _banner_tween : Tween
+var _save_notice_plate : PanelContainer
 var _save_notice_label : Label
 var _save_notice_tween : Tween
+var _status_plate: Panel
 var _upgrade_icons : Array[Control] = []
 var _item_buttons : Dictionary = {}
 var _leaderboard: LeaderboardPanel
-var _ranking_badge: Label
 var _result_snapshot: Dictionary = {}
 ## Boss 血条位于顶部提示下方，避开左侧的完整摄像头面板。
 var _boss_bar : BossBar
 const BOSS_BAR_POS := Vector2( 165, 29 )
+const STATUS_CHIP_RECT := Rect2(350, 249, 126, 18)
+const STATUS_CHIP_PAD := 7.0
 
 
 func _ready() -> void:
 	$Root.theme = DungeonTheme.THEME
-	result_panel.theme = DungeonTheme.THEME
+	result_panel.theme = SLATE.make_theme()
+	%MetricsFrame.add_theme_stylebox_override("panel", SLATE.inset())
+	banner.get_node("Plate").add_theme_stylebox_override("panel", SLATE.inset())
+	for label in [banner_label, result_title, result_location]:
+		label.add_theme_font_override("font", SLATE.HEADING_FONT)
+	banner_label.add_theme_color_override("font_color", SLATE.TEXT)
+	result_location.add_theme_color_override("font_color", SLATE.TEXT)
 	_build_save_notice()
 	_build_settings_button()
-	banner_label.add_theme_font_override( "font", DungeonTheme.TITLE_FONT )
-	result_title.add_theme_font_override( "font", DungeonTheme.TITLE_FONT )
+	_status_plate = _make_frame(STATUS_CHIP_RECT)
+	_status_plate.name = "StatusPlate"
+	gameplay.add_child(_status_plate)
+	gameplay.move_child(_status_plate, status_label.get_index())
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	status_label.add_theme_color_override("font_color", Color("#CED6D8"))
+	status_label.add_theme_constant_override("outline_size", 2)
 	# Slim framing leaves native pixels and level marks unobstructed.
 	_upgrade_frame = _make_frame( Rect2( 4, 216, 248, 33 ) )
 	_upgrade_frame.visible = false
 	gameplay.add_child( _upgrade_frame )
 	gameplay.move_child( _upgrade_frame, 0 )
-	var status_frame := _make_frame( Rect2( 0, 250, 480, 20 ) )
-	status_label.add_sibling( status_frame )
-	gameplay.move_child( status_frame, status_label.get_index() )
-	var result_frame := Panel.new()
-	result_frame.position = Vector2( 90, 24 )
-	result_frame.size = Vector2( 300, 216 )
-	result_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	result_frame.add_theme_stylebox_override( "panel", DungeonTheme.panel() )
-	result_panel.add_child( result_frame )
-	result_panel.move_child( result_frame, 1 )
-	banner_label.modulate.a = 0.0
-	result_panel.visible = false
+	for button in [retry_button, title_button, leaderboard_button]:
+		SLATE.add_focus_marker(button)
 	retry_button.pressed.connect( retry_pressed.emit )
 	title_button.pressed.connect( title_pressed.emit )
 	leaderboard_button.pressed.connect(_open_leaderboard)
@@ -74,47 +89,51 @@ func _ready() -> void:
 	_leaderboard.name = "LeaderboardPanel"
 	add_child(_leaderboard)
 	_leaderboard.closed.connect(_on_leaderboard_closed)
-	_build_ranking_badge()
-	RunStats.stats_changed.connect(_refresh_ranking_badge)
-	LeaderboardManager.run_status_changed.connect(_refresh_ranking_badge)
+	RunStats.stats_changed.connect(_refresh_result_ranking)
+	LeaderboardManager.run_status_changed.connect(_refresh_result_ranking)
 
 
 func _build_save_notice() -> void:
+	_save_notice_plate = PanelContainer.new()
+	_save_notice_plate.name = "SaveNoticePlate"
+	_save_notice_plate.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_save_notice_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_save_notice_plate.add_theme_stylebox_override("panel", SLATE.inset())
+	_save_notice_plate.hide()
+	gameplay.add_child(_save_notice_plate)
 	_save_notice_label = Label.new()
 	_save_notice_label.name = "SaveNotice"
-	_save_notice_label.position = Vector2( 24, 181 )
-	_save_notice_label.size = Vector2( 432, 32 )
 	_save_notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_save_notice_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_save_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_save_notice_label.max_lines_visible = 3
 	_save_notice_label.add_theme_font_size_override( "font_size", 9 )
-	_save_notice_label.add_theme_color_override( "font_color", DungeonTheme.GOLD_BRIGHT )
-	_save_notice_label.add_theme_color_override( "font_outline_color", Color( 0, 0, 0, 1 ) )
-	_save_notice_label.add_theme_constant_override( "outline_size", 3 )
 	_save_notice_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_save_notice_label.modulate.a = 0.0
-	gameplay.add_child( _save_notice_label )
+	_save_notice_plate.add_child(_save_notice_label)
 
 
 ## 非模态存档提示；错误消息保留更长时间并可自动换行。
 func show_save_notice( message : String, is_error : bool = false ) -> void:
 	if _save_notice_tween and _save_notice_tween.is_running():
 		_save_notice_tween.kill()
+	_save_notice_plate.position = Vector2(76, 174) if is_error else Vector2(203, 190)
+	_save_notice_plate.custom_minimum_size = Vector2(328, 42) if is_error else Vector2(74, 19)
+	_save_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if is_error else TextServer.AUTOWRAP_OFF
 	_save_notice_label.text = message
-	_save_notice_label.add_theme_color_override( "font_color", Color( "#ff8078" ) if is_error else DungeonTheme.GOLD_BRIGHT )
-	_save_notice_label.position.y = 181 if is_error else 190
-	_save_notice_label.size.y = 32 if is_error else 20
-	_save_notice_label.modulate.a = 1.0
+	_save_notice_label.add_theme_color_override("font_color", SLATE.DANGER if is_error else SLATE.TEXT)
+	_save_notice_plate.modulate.a = 1.0
+	_save_notice_plate.show()
+	_save_notice_plate.reset_size.call_deferred()
 	_save_notice_tween = create_tween()
 	_save_notice_tween.set_pause_mode( Tween.TWEEN_PAUSE_PROCESS )
 	_save_notice_tween.tween_interval( 5.0 if is_error else 1.5 )
-	_save_notice_tween.tween_property( _save_notice_label, "modulate:a", 0.0, 0.5 )
+	_save_notice_tween.tween_property(_save_notice_plate, "modulate:a", 0.0, 0.5)
+	_save_notice_tween.tween_callback(_save_notice_plate.hide)
 
 
 func _build_settings_button() -> void:
 	var button := Button.new()
 	button.name = "SettingsButton"
-	button.theme = preload("res://ui/settings/settings_theme.gd").make_theme()
+	button.theme = SLATE.make_theme()
 	button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var icon := AtlasTexture.new()
 	icon.atlas = preload("res://ui/theme/ui_icons.png")
@@ -133,23 +152,39 @@ func _make_frame( rect : Rect2 ) -> Panel:
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	frame.position = rect.position
 	frame.size = rect.size
-	var style := StyleBoxFlat.new()
-	style.bg_color = DungeonTheme.BACKGROUND
-	style.border_color = DungeonTheme.GOLD
-	style.set_border_width_all( 1 )
-	frame.add_theme_stylebox_override( "panel", style )
+	frame.add_theme_stylebox_override("panel", SLATE.inset())
 	return frame
 
 
-## total_waves 为 0 表示 Boss 关（没有波次），显示 BOSS
-func set_status( stage : int, wave : int, total_waves : int, kills : int, best : int ) -> void:
+## Boss 关由独立的血条提供反馈，普通波才显示地名和波次。
+func set_status( stage : int, wave : int, total_waves : int, _kills : int, _best : int, stage_label: String = "" ) -> void:
 	if total_waves <= 0:
-		status_label.text = "STAGE %d  BOSS  KILLS %d  BEST KILLS %d" % [ stage, kills, best ]
-	else:
-		status_label.text = "STAGE %d  WAVE %d/%d  KILLS %d  BEST KILLS %d" % [ stage, wave, total_waves, kills, best ]
+		status_label.visible = false
+		_status_plate.visible = false
+		return
+	var location := stage_label.strip_edges().to_upper()
+	if location.is_empty():
+		location = "STAGE %d" % stage
+	set_custom_status("%s · WAVE %d/%d" % [location, wave, total_waves])
 
 
-## 显示 Boss 血条（名字固定 WIZARD）
+func set_custom_status(text: String) -> void:
+	status_label.visible = true
+	_status_plate.visible = true
+	status_label.text = text
+	var font := status_label.get_theme_font("font")
+	var font_size := status_label.get_theme_font_size("font_size")
+	var text_width := ceilf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+	var chip_width := clampf(text_width + STATUS_CHIP_PAD * 2.0, 32.0, STATUS_CHIP_RECT.size.x)
+	var label_width := chip_width - STATUS_CHIP_PAD * 2.0
+	_status_plate.position.x = STATUS_CHIP_RECT.end.x - chip_width
+	_status_plate.size.x = chip_width
+	status_label.position = _status_plate.position + Vector2(STATUS_CHIP_PAD, 0)
+	status_label.size = Vector2(label_width, STATUS_CHIP_RECT.size.y - 2.0)
+	status_label.tooltip_text = text if text_width > label_width else ""
+
+
+## 显示包含当前形态名、分段血量和短指令的 Boss HUD。
 func show_boss_bar( boss : WizardBoss ) -> void:
 	if _boss_bar == null:
 		_boss_bar = BossBar.new()
@@ -187,7 +222,7 @@ func set_bag( count : int, capacity : int ) -> void:
 			tex.atlas = Pickup.ITEMS_TEXTURE
 			tex.region = Pickup.REGIONS[kind].grow( -8 )
 			button.icon = tex
-			button.position = Vector2( 356 + ( 46 if kind == Pickup.Kind.POTION else 0 ), 30 )
+			button.position = Vector2( 356 + ( 46 if kind == Pickup.Kind.POTION else 0 ), 21 )
 			button.focus_mode = Control.FOCUS_NONE
 			button.tooltip_text = "Apple (Q): +1 HP" if kind == Pickup.Kind.APPLE else "Potion (E): +2 HP, PSI MAX"
 			button.pressed.connect( item_used.emit.bind( kind ) )
@@ -221,66 +256,73 @@ func show_banner( text : String ) -> void:
 	banner_label.text = text
 	if _banner_tween:
 		_banner_tween.kill()
+	banner.modulate.a = 0.0
+	banner.show()
 	_banner_tween = create_tween()
-	_banner_tween.tween_property( banner_label, "modulate:a", 1.0, 0.15 )
+	_banner_tween.tween_property(banner, "modulate:a", 1.0, 0.15)
 	_banner_tween.tween_interval( 0.9 )
-	_banner_tween.tween_property( banner_label, "modulate:a", 0.0, 0.4 )
+	_banner_tween.tween_property(banner, "modulate:a", 0.0, 0.4)
+	_banner_tween.tween_callback(banner.hide)
 
 
 ## 显示结算面板并暂停游戏；RETRY 获得焦点，回车确认（手势不参与菜单操作）
-func show_result( victory : bool, kills : int, best : int ) -> void:
+func show_result(victory: bool, location: String, isolated_encounter: bool = false) -> void:
 	# 战斗控件统一隐藏，避免运行时新增节点盖住结算或接收点击。
 	gameplay.hide()
 	result_title.text = "VICTORY" if victory else "GAME OVER"
-	result_title.add_theme_color_override( "font_color", DungeonTheme.GOLD_BRIGHT if victory else Color( "#d98775" ) )
+	result_title.add_theme_color_override("font_color", Color("#A7C8BD") if victory else SLATE.DANGER)
+	result_location.text = location
 	var result := RunStats.get_last_result()
 	_result_snapshot = result
 	var progress := int(result.get("progress", 0))
 	var elapsed_ms := int(result.get("elapsed_ms", 0))
 	var continued := bool(result.get("continued", false))
 	var new_best := bool(result.get("new_best_kills", false))
-	var best_for_run := int(result.get("best_kills", best))
 	var milestone_limit := int(result.get("milestone_limit", 9))
-	result_stats.text = "PROGRESS %d/%d   %s %s" % [progress, milestone_limit, "SESSION TIME" if continued else "TIME", RunStats.format_time(elapsed_ms)]
-	result_extra.text = "KILLS %d   BEST KILLS %d\n%s" % [kills, best_for_run, "NEW BEST KILLS!" if new_best else ""]
+	var practice := bool(result.get("practice", false)) or LevelManager.practice_mode
+	%ProgressMetric.visible = not isolated_encounter
+	%TimeMetric.visible = not isolated_encounter
+	progress_value.text = "%d/%d" % [progress, milestone_limit]
+	time_caption.text = "SESSION TIME" if continued else "TIME"
+	%TimeValue.text = RunStats.format_time(elapsed_ms)
+	%KillsValue.text = str(result.get("kills", 0))
+	best_caption.text = "NEW BEST KILLS" if new_best else "BEST KILLS"
+	best_caption.add_theme_color_override("font_color", Color("#A7C8BD") if new_best else SLATE.MUTED)
+	best_value.text = str(result.get("best_kills", RunStats.best_kills))
+	%BestMetric.visible = not practice
 	_update_result_ranking_label(result)
 	trophy.visible = victory
-	_layout_result(victory)
 	if victory:
 		AudioManager.stop_music()
 		congrats_music.play()
-	result_panel.visible = true
-	leaderboard_button.visible = not LevelManager.practice_mode
-	ranking_label.visible = not LevelManager.practice_mode
-	for button in [retry_button, title_button]:
+	leaderboard_button.visible = not practice
+	for button in [retry_button, title_button, leaderboard_button]:
 		button.disabled = false
 	retry_button.focus_neighbor_right = leaderboard_button.get_path() if leaderboard_button.visible else title_button.get_path()
 	title_button.focus_neighbor_left = leaderboard_button.get_path() if leaderboard_button.visible else retry_button.get_path()
+	result_panel.show()
 	get_tree().paused = true
 	retry_button.grab_focus.call_deferred()
-
-
-## 失败页没有奖杯；将整组内容上移，保持上下留白相等。胜利页保留奖杯位置。
-func _layout_result(victory: bool) -> void:
-	var shift := 0.0 if victory else -34.0
-	result_title.position.y = 112.0 + shift
-	result_stats.position.y = 145.0 + shift
-	result_extra.position.y = 161.0 + shift
-	ranking_label.position.y = 184.0 + shift
-	result_panel.get_node("Buttons").position.y = 194.0 + shift
 
 
 func hide_result() -> void:
 	if _leaderboard.is_open:
 		_leaderboard.close()
 	congrats_music.stop()
-	result_panel.visible = false
+	result_panel.hide()
+	_result_snapshot = {}
+	if _banner_tween:
+		_banner_tween.kill()
+	banner.hide()
+	if _save_notice_tween:
+		_save_notice_tween.kill()
+	_save_notice_plate.hide()
 	gameplay.show()
 	retry_button.disabled = false
 	title_button.disabled = false
 
 func _open_leaderboard() -> void:
-	if LevelManager.practice_mode or _leaderboard == null or not result_panel.visible:
+	if not result_panel.visible or not leaderboard_button.visible or _leaderboard == null:
 		return
 	LeaderboardManager.select_ruleset(StageData.CURRENT_RULESET)
 	_leaderboard.open()
@@ -293,44 +335,13 @@ func _on_leaderboard_closed() -> void:
 			button.disabled = false
 		leaderboard_button.grab_focus.call_deferred()
 
-func _build_ranking_badge() -> void:
-	_ranking_badge = Label.new()
-	_ranking_badge.name = "RankingStatus"
-	_ranking_badge.text = "NOT RANKED"
-	_ranking_badge.position = Vector2(8, 202)
-	_ranking_badge.size = Vector2(240, 12)
-	_ranking_badge.add_theme_font_size_override("font_size", 8)
-	_ranking_badge.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
-	_ranking_badge.tooltip_text = "ONLINE RANKING NOT AVAILABLE"
-	_ranking_badge.mouse_filter = Control.MOUSE_FILTER_STOP
-	gameplay.add_child(_ranking_badge)
-	_refresh_ranking_badge()
-
-
-func _refresh_ranking_badge(_changed: Variant = null) -> void:
-	if not is_instance_valid(_ranking_badge):
-		return
-	var snapshot := RunStats.get_run_snapshot()
-	if snapshot.is_empty() and result_panel.visible:
-		snapshot = _result_snapshot
+func _refresh_result_ranking(_changed: Variant = null) -> void:
 	if result_panel.visible and not _result_snapshot.is_empty():
 		_update_result_ranking_label(_result_snapshot)
-	if bool(snapshot.get("practice", false)):
-		_ranking_badge.text = "PRACTICE MODE - NOT RANKED"
-		_ranking_badge.tooltip_text = "PRACTICE MODE"
-	elif bool(snapshot.get("continued", false)):
-		_ranking_badge.text = "CONTINUED RUN - NOT RANKED"
-		_ranking_badge.tooltip_text = "CONTINUED RUN"
-	else:
-		var run_status := LeaderboardManager.get_run_status()
-		var status := str(run_status.get("status", "NOT RANKED"))
-		_ranking_badge.text = _ranking_status_text(status)
-		var reason := str(run_status.get("reason", ""))
-		_ranking_badge.tooltip_text = reason if not reason.is_empty() else status
 
 
 func _update_result_ranking_label(result: Dictionary) -> void:
-	if bool(result.get("practice", false)):
+	if bool(result.get("practice", false)) or LevelManager.practice_mode:
 		ranking_label.text = "PRACTICE MODE - NOT RANKED"
 		return
 	if bool(result.get("continued", false)):
@@ -351,5 +362,5 @@ func _ranking_status_text(status: String) -> String:
 		"RANKED": return "RANKED"
 		"UPLOADING": return "UPLOADING"
 		"UPLOADED": return "UPLOADED"
-		"PENDING": return "PENDING"
+		"PENDING": return "PENDING SYNC"
 		_: return "NOT RANKED"

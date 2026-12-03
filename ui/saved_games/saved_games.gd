@@ -3,6 +3,7 @@ extends CanvasLayer
 signal closed
 
 const SKIN = preload("res://ui/settings/settings_theme.gd")
+const SAVE_CARD_HEIGHT := 43.0
 
 var is_open := false
 var root: Control
@@ -18,6 +19,9 @@ var delete_button: Button
 var sync_button: Button
 var guests_button: Button
 var import_button: Button
+var manage_button: Button
+var manage_box: HBoxContainer
+var _manage_open := false
 var sync_status: Label
 var guest_mode := false
 var guest_entries: Array[Dictionary] = []
@@ -25,6 +29,7 @@ var guest_selected: Dictionary = {}
 var conflict_modal: Control
 var conflict_id := ""
 var conflict_keep_both: Button
+var conflict_cancel: Button
 var _cloud_refresh_pending := false
 var notice: Label
 var counter: Label
@@ -44,14 +49,11 @@ var _previous_focus: Control
 var _modal_focus: Control
 var _action := ""
 var _pending_id := ""
-var _name_font: SystemFont
 
 
 func _ready() -> void:
 	layer = 25
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_name_font = SystemFont.new()
-	_name_font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
 	_build()
 	visible = false
 	var cloud := _cloud_manager()
@@ -75,7 +77,13 @@ func open(from_title: bool) -> bool:
 	modal.visible = false
 	conflict_modal.visible = false
 	_refresh_entries()
-	back.grab_focus()
+	var initial_row := _list_row(selected_id)
+	if initial_row != null:
+		initial_row.grab_focus()
+	elif not create_button.disabled and create_button.is_visible_in_tree():
+		create_button.grab_focus()
+	else:
+		back.grab_focus()
 	return true
 
 
@@ -83,6 +91,8 @@ func close() -> void:
 	if not is_open:
 		return
 	modal.visible = false
+	_manage_open = false
+	manage_box.visible = false
 	_action = ""
 	_pending_id = ""
 	visible = false
@@ -108,9 +118,33 @@ func _input(event: InputEvent) -> void:
 			_restore_modal_focus()
 		elif modal.visible:
 			_cancel()
+		elif _manage_open:
+			_manage_open = false
+			manage_box.visible = false
+			manage_button.text = "MANAGE ▾"
+			manage_button.grab_focus()
 		else:
 			close()
 		get_viewport().set_input_as_handled()
+		return
+	if modal.visible or conflict_modal.visible:
+		return
+	if event.is_action_pressed("ui_right"):
+		var right_focus := get_viewport().gui_get_focus_owner()
+		if is_instance_valid(right_focus) and (right_focus == list or list.is_ancestor_of(right_focus)):
+			var right_actions: Array[Control] = [load_button, create_button, manage_button]
+			for target in right_actions:
+				if target.is_visible_in_tree() and not target.disabled:
+					target.grab_focus()
+					get_viewport().set_input_as_handled()
+					break
+	elif event.is_action_pressed("ui_left"):
+		var left_focus := get_viewport().gui_get_focus_owner()
+		if not _manage_open and _is_detail_focus(left_focus):
+			var row := _list_row(selected_id)
+			if row != null:
+				row.grab_focus()
+				get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(_event: InputEvent) -> void:
@@ -127,10 +161,10 @@ func _place(control: Control, parent: Node, rect: Rect2) -> void:
 func _label(text: String, font_size := 10, custom_name := false) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", maxi(font_size, 12) if custom_name else font_size)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if custom_name:
-		label.add_theme_font_override("font", _name_font)
+		label.add_theme_font_override("font", DungeonTheme.BODY_FONT)
 	return label
 
 
@@ -138,6 +172,7 @@ func _button(text: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size.y = 24
+	button.theme_type_variation = "SecondaryAction"
 	button.pressed.connect(action)
 	return button
 
@@ -149,7 +184,7 @@ func _build() -> void:
 	root.theme = SKIN.make_theme()
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var dim := ColorRect.new()
-	dim.color = Color(DungeonTheme.BACKGROUND, 0.78)
+	dim.color = Color(SKIN.SURFACE, 0.78)
 	root.add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel = Panel.new()
@@ -157,11 +192,11 @@ func _build() -> void:
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	panel.offset_left = -224
 	panel.offset_right = 224
-	panel.offset_top = -124
-	panel.offset_bottom = 124
-	panel.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	panel.offset_top = -130
+	panel.offset_bottom = 130
+	panel.add_theme_stylebox_override("panel", SKIN.panel())
 	var heading := _label("SAVED GAMES", 24)
-	heading.add_theme_font_override("font", DungeonTheme.TITLE_FONT)
+	heading.add_theme_font_override("font", SKIN.HEADING_FONT)
 	_place(heading, panel, Rect2(16, 7, 210, 28))
 	sync_status = _label("LOCAL", 9)
 	sync_status.clip_text = true
@@ -173,35 +208,29 @@ func _build() -> void:
 	_place(sync_button, panel, Rect2(254, 8, 94, 23))
 	back = _button("BACK", close)
 	_place(back, panel, Rect2(356, 9, 76, 24))
-	var banner := _label("SELECT A CHECKPOINT TO MANAGE", 8)
-	banner.add_theme_color_override("font_color", SKIN.GOLD)
-	_place(banner, panel, Rect2(16, 34, 204, 13))
 	var left := Panel.new()
-	left.add_theme_stylebox_override("panel", SKIN.flat(DungeonTheme.BACKGROUND, DungeonTheme.GOLD))
-	_place(left, panel, Rect2(16, 50, 178, 144))
+	left.add_theme_stylebox_override("panel", SKIN.inset())
+	_place(left, panel, Rect2(16, 34, 178, 185))
 	counter = _label("")
 	_place(counter, left, Rect2(7, 4, 162, 14))
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
-	_place(scroll, left, Rect2(5, 22, 168, 116))
+	_place(scroll, left, Rect2(5, 22, 168, 141))
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation", 4)
 	scroll.add_child(list)
 	var right := Panel.new()
-	right.add_theme_stylebox_override("panel", SKIN.flat(DungeonTheme.BACKGROUND, DungeonTheme.GOLD))
-	_place(right, panel, Rect2(202, 50, 230, 144))
+	right.add_theme_stylebox_override("panel", SKIN.inset())
+	_place(right, panel, Rect2(202, 34, 230, 185))
 	var detail_scroll := ScrollContainer.new()
 	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_place(detail_scroll, right, Rect2(8, 5, 214, 134))
+	_place(detail_scroll, right, Rect2(8, 5, 214, 64))
 	details = VBoxContainer.new()
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.add_theme_constant_override("separation", 3)
 	detail_scroll.add_child(details)
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
-	_place(actions, panel, Rect2(16, 200, 416, 25))
 	create_button = _button("+ NEW", _prompt.bind("new"))
 	load_button = _button("LOAD", _prompt.bind("load"))
 	overwrite_button = _button("OVERWRITE", _prompt.bind("overwrite"))
@@ -209,14 +238,40 @@ func _build() -> void:
 	delete_button = _button("DELETE", _prompt.bind("delete"))
 	guests_button = _button("GUESTS", _toggle_guest_mode)
 	import_button = _button("IMPORT", _confirm_import_selected)
-	delete_button.add_theme_color_override("font_color", Color("#ffb08a"))
-	for button in [create_button, load_button, overwrite_button, rename_button, delete_button, guests_button, import_button]:
+	delete_button.add_theme_color_override("font_color", SKIN.DANGER)
+	create_button.text = "NEW SAVE"
+	load_button.text = "LOAD"
+	load_button.theme_type_variation = "PrimaryAction"
+	manage_button = _button("MANAGE ▾", _toggle_manage)
+	manage_button.name = "Manage"
+	_place(load_button, right, Rect2(8, 73, 214, 24))
+	SKIN.add_focus_marker(load_button)
+	_place(create_button, right, Rect2(8, 99, 214, 24))
+	_place(manage_button, right, Rect2(8, 125, 214, 24))
+	manage_box = HBoxContainer.new()
+	manage_box.add_theme_constant_override("separation", 3)
+	_place(manage_box, right, Rect2(8, 151, 214, 18))
+	for button in [rename_button, overwrite_button, delete_button]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0, 18)
 		button.add_theme_font_size_override("font_size", 8)
-		actions.add_child(button)
+		manage_box.add_child(button)
+	for button in [guests_button, import_button]:
+		button.add_theme_font_size_override("font_size", 8)
+		button.custom_minimum_size.y = 20
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 4)
+	_place(footer, panel, Rect2(16, 221, 416, 20))
+	footer.add_child(guests_button)
+	footer.add_child(import_button)
+	manage_box.visible = false
+	manage_button.visible = false
+	guests_button.visible = false
+	import_button.visible = false
 	notice = _label("", 8)
 	notice.clip_text = true
-	_place(notice, panel, Rect2(16, 229, 416, 13))
+	_place(notice, panel, Rect2(16, 245, 416, 10))
 	_build_modal()
 	_build_conflict_modal()
 
@@ -236,9 +291,9 @@ func _build_modal() -> void:
 	dialog.offset_right = 168
 	dialog.offset_top = -78
 	dialog.offset_bottom = 78
-	dialog.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	dialog.add_theme_stylebox_override("panel", SKIN.panel())
 	modal_title = _label("", 14)
-	modal_title.add_theme_color_override("font_color", SKIN.GOLD)
+	modal_title.add_theme_color_override("font_color", SKIN.ACCENT)
 	_place(modal_title, dialog, Rect2(16, 12, 304, 20))
 	modal_target = _label("", 12, true)
 	modal_target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -246,11 +301,8 @@ func _build_modal() -> void:
 	_place(modal_target, dialog, Rect2(16, 38, 304, 35))
 	name_input = LineEdit.new()
 	name_input.max_length = 24
-	name_input.add_theme_font_override("font", _name_font)
+	name_input.add_theme_font_override("font", DungeonTheme.BODY_FONT)
 	name_input.add_theme_font_size_override("font_size", 12)
-	name_input.add_theme_stylebox_override("normal", SKIN.flat(Color("#180f0c"), Color("#876442")))
-	name_input.add_theme_stylebox_override("focus", SKIN.flat(Color("#180f0c"), SKIN.GOLD))
-	name_input.add_theme_color_override("font_color", SKIN.INK)
 	name_input.text_submitted.connect(func(_text: String) -> void: _accept())
 	_place(name_input, dialog, Rect2(16, 39, 304, 29))
 	modal_note = _label("", 9)
@@ -283,9 +335,9 @@ func _build_conflict_modal() -> void:
 	dialog.offset_right = 214
 	dialog.offset_top = -108
 	dialog.offset_bottom = 108
-	dialog.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	dialog.add_theme_stylebox_override("panel", SKIN.panel())
 	var title := _label("SAVE CONFLICT", 18)
-	title.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+	title.add_theme_color_override("font_color", SKIN.ACCENT)
 	_place(title, dialog, Rect2(14, 8, 390, 24))
 	var columns := HBoxContainer.new()
 	columns.name = "Sides"
@@ -295,10 +347,10 @@ func _build_conflict_modal() -> void:
 		var box := Panel.new()
 		box.name = side + "Side"
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		box.add_theme_stylebox_override("panel", SKIN.flat(DungeonTheme.BACKGROUND, DungeonTheme.GOLD))
+		box.add_theme_stylebox_override("panel", SKIN.inset())
 		columns.add_child(box)
 		var heading := _label(side, 12)
-		heading.add_theme_color_override("font_color", DungeonTheme.GOLD)
+		heading.add_theme_color_override("font_color", SKIN.ACCENT)
 		_place(heading, box, Rect2(8, 5, 178, 18))
 		var body := _label("", 9, true)
 		body.name = side + "Summary"
@@ -314,9 +366,13 @@ func _build_conflict_modal() -> void:
 	var use_local := _button("USE LOCAL", _resolve_conflict.bind("local"))
 	var use_cloud := _button("USE CLOUD", _resolve_conflict.bind("cloud"))
 	conflict_keep_both = _button("KEEP BOTH", _resolve_conflict.bind("both"))
+	conflict_keep_both.theme_type_variation = "PrimaryAction"
 	for button in [use_local, use_cloud, conflict_keep_both]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		actions.add_child(button)
+	conflict_cancel = _button("CANCEL", _close_conflict)
+	conflict_cancel.custom_minimum_size = Vector2(72, 24)
+	actions.add_child(conflict_cancel)
 	conflict_modal.visible = false
 
 
@@ -341,6 +397,14 @@ func _entry_name(entry: Dictionary) -> String:
 	if bool(entry.get("automatic", false)):
 		return "Legacy Autosave" if entry.get("campaign_version", StageData.LEGACY_VERSION) == StageData.LEGACY_VERSION else "Autosave"
 	return str(entry.get("name", ""))
+
+
+func _short_save_time(value: String) -> String:
+	var timestamp := RegEx.create_from_string("^\\d{4}-(\\d{2}-\\d{2})[ T](\\d{2}:\\d{2})")
+	var found := timestamp.search(value)
+	if found != null:
+		return "%s %s" % [found.get_string(1), found.get_string(2)]
+	return ""
 
 
 func _refresh_entries() -> void:
@@ -379,7 +443,7 @@ func _refresh() -> void:
 	var account_context := cloud != null and bool(cloud.call("is_account_context")) and not LevelManager.practice_mode
 	sync_button.visible = account_context
 	sync_status.visible = not account_context
-	sync_status.text = "PRACTICE · LOCAL ONLY" if LevelManager.practice_mode else "LOCAL · SIGN IN TO SYNC"
+	sync_status.text = "PRACTICE · LOCAL ONLY" if LevelManager.practice_mode else "LOCAL"
 	if account_context:
 		sync_status.visible = true
 		sync_status.text = str(cloud.call("summary"))
@@ -393,48 +457,77 @@ func _refresh() -> void:
 	if _selected().is_empty():
 		selected_id = "" if entries.is_empty() else str(entries[0].get("id", ""))
 	_clear(list)
-	counter.text = "%d SAVES / NEWEST FIRST" % entries.size()
+	counter.text = "%d SAVES" % entries.size()
 	for entry in entries:
 		var id := str(entry.get("id", ""))
 		var button := _button("", _select.bind(id))
 		button.focus_entered.connect(_select.bind(id))
-		button.custom_minimum_size.y = 45
+		button.custom_minimum_size.y = SAVE_CARD_HEIGHT
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.theme_type_variation = "SelectedSaveRow" if id == selected_id else "SaveRow"
 		list.add_child(button)
-		button.tooltip_text = str(entry.get("name", ""))
+		SKIN.add_focus_marker(button)
+		var save_name := _entry_name(entry)
+		button.tooltip_text = save_name
 		button.set_meta("save_id", id)
-		var automatic := bool(entry.get("automatic", false))
-		var title := _label(("AUTO  " if automatic else "") + _entry_name(entry), 11, true)
-		if automatic:
-			title.add_theme_color_override("font_color", SKIN.GOLD)
+		var title := _label(save_name, 12, true)
+		title.name = "SaveName"
+		title.clip_text = true
 		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-		title.offset_left = 8
-		title.offset_right = -8
-		title.offset_top = 4
+		title.offset_left = 20
+		title.offset_right = -13
+		title.offset_top = 5
+		title.offset_bottom = 22
 		button.add_child(title)
 		var save_state := str(cloud.call("save_status", id)) if account_context else "LOCAL"
-		var summary := _label("%s\n%s  ·  %s" % [str(entry.get("progress", "")), str(entry.get("time", "")), save_state], 8)
-		_place(summary, button, Rect2(8, 20, 158, 22))
+		var metadata := HBoxContainer.new()
+		metadata.name = "Metadata"
+		metadata.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		metadata.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		metadata.offset_left = 20
+		metadata.offset_right = -12
+		metadata.offset_top = 24
+		metadata.offset_bottom = 36
+		metadata.add_theme_constant_override("separation", 4)
+		button.add_child(metadata)
+		var status := str(entry.get("progress", "")).capitalize()
+		if save_state == "CONFLICT":
+			status = "Conflict"
+		elif save_state == "ERROR":
+			status = "Sync error"
+		var progress := _label(status, 8)
+		progress.name = "Progress"
+		progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		progress.clip_text = true
+		progress.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		metadata.add_child(progress)
+		var short_time := _label(_short_save_time(str(entry.get("time", ""))), 8)
+		short_time.name = "SavedTime"
+		short_time.custom_minimum_size.x = 54
+		short_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		metadata.add_child(short_time)
 		if save_state in ["PENDING", "SYNCING", "CONFLICT", "ERROR"]:
-			summary.add_theme_color_override("font_color", Color("#ffb08a") if save_state == "ERROR" else DungeonTheme.GOLD_BRIGHT)
+			progress.add_theme_color_override("font_color", SKIN.DANGER if save_state == "ERROR" else SKIN.ACCENT)
 	_select(selected_id)
 	guests_button.visible = account_context
 	guests_button.text = "GUESTS"
 	import_button.visible = false
-	create_button.visible = not _from_title
-	overwrite_button.visible = not _from_title
-	create_button.disabled = not _can_save or LevelManager.practice_mode
+	_create_action_visibility()
+	manage_button.visible = not LevelManager.practice_mode and not _selected().is_empty()
+	manage_box.visible = _manage_open and manage_button.visible
 	_foci(panel)
 	_default_notice()
 	if account_context:
 		var pending := int(cloud.call("pending_count"))
 		if pending > 0 and SaveManager.autosave_error.is_empty():
 			_show_notice("%d SAVE CHANGE(S) WAITING TO SYNC." % pending)
+
+
 func _refresh_guest_view() -> void:
 	_clear(list)
 	_clear(details)
-	counter.text = "%d GUEST SAVES · SELECT TO IMPORT" % guest_entries.size()
+	counter.text = "%d GUEST SAVES" % guest_entries.size()
 	for guest in guest_entries:
 		var id := str(guest.get("id", ""))
 		var row := HBoxContainer.new()
@@ -459,11 +552,9 @@ func _refresh_guest_view() -> void:
 		row.add_child(one)
 	if guest_entries.is_empty():
 		list.add_child(_label("NO GUEST SAVES ON THIS DEVICE.", 10))
-	var note := _label("Choose each save to copy. Source guest saves remain on this device.", 10)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	details.add_child(note)
-	for button in [create_button, load_button, overwrite_button, rename_button, delete_button]:
+	for button in [create_button, load_button, overwrite_button, rename_button, delete_button, manage_button]:
 		button.visible = false
+	manage_box.visible = false
 	guests_button.visible = true
 	guests_button.text = "SAVES"
 	import_button.visible = true
@@ -477,7 +568,7 @@ func _select(id: String) -> void:
 	selected_id = id
 	for button in list.get_children():
 		var chosen: bool = button.get_meta("save_id", "") == id
-		button.add_theme_stylebox_override("normal", DungeonTheme.panel(chosen))
+		button.theme_type_variation = "SelectedSaveRow" if chosen else "SaveRow"
 	_clear(details)
 	var entry := _selected()
 	var valid := not entry.is_empty() and bool(entry.get("valid", false))
@@ -490,48 +581,85 @@ func _select(id: String) -> void:
 		delete_button.disabled = true
 	if entry.is_empty():
 		details.add_child(_label("NO SAVED GAMES", 14))
-		var empty := _label("Start a new game to create a checkpoint." if _from_title else "Choose + NEW to save this wave checkpoint.", 11)
+		var empty_text := "No saved games on this device."
+		if not _from_title and _can_save and not LevelManager.practice_mode:
+			empty_text = "No saves yet. Create a checkpoint for this wave."
+		var empty := _label(empty_text, 11)
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		details.add_child(empty)
+		load_button.visible = false
+		manage_button.visible = false
+		_create_action_visibility()
+		manage_button.visible = false
+		_manage_open = false
+		manage_box.visible = false
+		_foci(panel)
 		return
+	load_button.visible = not guest_mode
+	manage_button.visible = not guest_mode and not LevelManager.practice_mode
+	_create_action_visibility()
 	var title := _label(_entry_name(entry), 13, true)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_child(title)
-	if automatic:
-		var auto_note := _label("AUTO  Automatically saved at wave start. Loading restarts this wave.", 9)
-		auto_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		auto_note.add_theme_color_override("font_color", SKIN.GOLD)
-		details.add_child(auto_note)
-	var progress := _label(str(entry.get("progress", "")), 12)
-	progress.add_theme_color_override("font_color", SKIN.GOLD)
-	details.add_child(progress)
-	details.add_child(_label("SAVED  " + str(entry.get("time", "")), 9))
+	var cloud := _cloud_manager()
+	var account_context := cloud != null and bool(cloud.call("is_account_context")) and not LevelManager.practice_mode
+	var save_state := str(cloud.call("save_status", selected_id)) if account_context else "LOCAL"
+	var saved_time := str(entry.get("time", ""))
+	var summary := "%s\n%s" % [str(entry.get("progress", "")), save_state]
+	if not saved_time.is_empty():
+		summary = "%s\nSAVED  %s  ·  %s" % [str(entry.get("progress", "")), saved_time.replace("T", " "), save_state]
+	var metadata := _label(summary, 9)
+	metadata.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	metadata.add_theme_color_override("font_color", SKIN.ACCENT)
+	details.add_child(metadata)
 	if not valid:
 		var message := str(entry.get("message", "")).strip_edges()
 		var reason := _label(message if not message.is_empty() else "DAMAGED SAVE - CANNOT LOAD", 10)
 		reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		details.add_child(reason)
-		var cloud := _cloud_manager()
-		var conflict_exists := not LevelManager.practice_mode and cloud != null and bool(cloud.call("is_account_context")) and str(cloud.call("save_status", selected_id)) == "CONFLICT"
-		if bool(entry.get("virtual_conflict", false)) or conflict_exists:
+		if bool(entry.get("virtual_conflict", false)) or save_state == "CONFLICT":
 			var resolve := _button("RESOLVE CONFLICT", _open_conflict)
 			resolve.name = "ResolveConflict"
-			resolve.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+			resolve.add_theme_color_override("font_color", SKIN.ACCENT)
 			details.add_child(resolve)
-			_foci(details)
+			_foci(panel)
 		return
 	details.add_child(_label("HP %s   PSI %s" % [str(entry.get("hp", "")), str(entry.get("psi", ""))]))
 	details.add_child(_label("APPLES %d / 3   KILLS %d" % [int(entry.get("apples", 0)), int(entry.get("kills", 0))]))
 	details.add_child(_label("UPGRADES", 9))
 	var upgrades := str(entry.get("upgrades", ""))
 	details.add_child(_label(upgrades if not upgrades.is_empty() else "NONE YET", 10))
-	var cloud := _cloud_manager()
-	if not LevelManager.practice_mode and cloud != null and bool(cloud.call("is_account_context")) and str(cloud.call("save_status", selected_id)) == "CONFLICT":
+	if save_state == "CONFLICT":
 		var resolve := _button("RESOLVE CONFLICT", _open_conflict)
 		resolve.name = "ResolveConflict"
-		resolve.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+		resolve.add_theme_color_override("font_color", SKIN.ACCENT)
 		details.add_child(resolve)
-		_foci(details)
+		_foci(panel)
+	_foci(panel)
+
+
+func _create_action_visibility() -> void:
+	create_button.visible = _can_save and not _from_title and not guest_mode and not LevelManager.practice_mode
+	create_button.disabled = not _can_save or LevelManager.practice_mode
+	overwrite_button.visible = _can_save and not _from_title and not guest_mode and not LevelManager.practice_mode
+	manage_button.visible = not guest_mode and not LevelManager.practice_mode and not _selected().is_empty()
+	manage_box.visible = _manage_open and manage_button.visible
+	if not manage_button.visible:
+		_manage_open = false
+		manage_box.visible = false
+	manage_button.text = "MANAGE ▴" if _manage_open else "MANAGE ▾"
+
+
+func _toggle_manage() -> void:
+	_manage_open = not _manage_open
+	manage_box.visible = _manage_open and manage_button.visible
+	manage_button.text = "MANAGE ▴" if _manage_open else "MANAGE ▾"
+	_foci(panel)
+	if _manage_open:
+		_foci(manage_box)
+		var target: Button = rename_button if not rename_button.disabled else (overwrite_button if not overwrite_button.disabled else delete_button)
+		if not target.disabled:
+			target.grab_focus()
 
 
 func _cloud_manager() -> Node:
@@ -635,7 +763,7 @@ func _open_conflict() -> void:
 	conflict_modal.get_node("ConflictDialog/Sides/CLOUDSide/CLOUDSummary").text = _conflict_summary({}, remote if remote is Dictionary else {})
 	conflict_modal.visible = true
 	_foci(conflict_modal)
-	conflict_keep_both.grab_focus()
+	conflict_cancel.grab_focus()
 
 
 func _conflict_summary(record: Dictionary, metadata: Dictionary, local_deleted := false) -> String:
@@ -668,6 +796,15 @@ func _resolve_conflict(choice: String) -> void:
 	_restore_modal_focus()
 
 
+func _close_conflict() -> void:
+	conflict_modal.visible = false
+	if _cloud_refresh_pending:
+		_cloud_refresh_pending = false
+		_refresh_entries()
+	_foci(panel)
+	_restore_modal_focus()
+
+
 func _restore_modal_focus() -> void:
 	if is_instance_valid(_modal_focus) and _modal_focus.is_visible_in_tree() and not (_modal_focus is Button and _modal_focus.disabled):
 		_modal_focus.grab_focus()
@@ -691,14 +828,13 @@ func _default_notice() -> void:
 		notice.text = "SAVE UNAVAILABLE BETWEEN WAVES."
 		_show_notice(notice.text)
 	else:
-		notice.text = "LOAD RESTARTS THE SAVED WAVE / ESC BACK"
-		_show_notice(notice.text)
+		_show_notice("")
 
 
 func _show_notice(message: String, is_error := false) -> void:
 	notice.text = message
 	notice.tooltip_text = message
-	notice.add_theme_color_override("font_color", Color("#ffb08a") if is_error else SKIN.INK)
+	notice.add_theme_color_override("font_color", SKIN.DANGER if is_error else SKIN.TEXT)
 
 
 func _prompt(action: String) -> void:
@@ -720,7 +856,7 @@ func _prompt(action: String) -> void:
 	modal_target.text = _entry_name(target)
 	name_input.text = str(target.get("name", "")) if action == "rename" else ""
 	name_input.placeholder_text = "Name (optional, up to 24 characters)"
-	modal_note.text = {"new": "Leave blank to use the game's default name.", "rename": "Only the name changes. Checkpoint stays the same.", "load": "Restarts this checkpoint. Current run will be replaced." if not _from_title else "Restarts from the beginning of the saved wave.", "overwrite": "Replaces this checkpoint with the current wave opening.", "delete": "This saved game will be permanently removed." if not bool(target.get("automatic", false)) else "This autosave will be recreated automatically at the next wave."}[action]
+	modal_note.text = {"new": "", "rename": "", "load": "Restarts this checkpoint. Current run will be replaced." if not _from_title else "Restarts from the beginning of the saved wave.", "overwrite": "Replaces this checkpoint with the current wave opening.", "delete": "This saved game will be permanently removed." if not bool(target.get("automatic", false)) else "This autosave will be recreated automatically at the next wave."}[action]
 	accept_button.text = {"new": "CREATE", "rename": "RENAME", "load": "LOAD", "overwrite": "OVERWRITE", "delete": "DELETE"}[action]
 	for control in _controls(panel):
 		control.focus_mode = Control.FOCUS_NONE
@@ -741,10 +877,7 @@ func _cancel() -> void:
 		_cloud_refresh_pending = false
 		_refresh_entries()
 	_foci(panel)
-	if is_instance_valid(_modal_focus) and _modal_focus.is_visible_in_tree():
-		_modal_focus.grab_focus()
-	else:
-		back.grab_focus()
+	_restore_modal_focus()
 
 
 func _accept() -> void:
@@ -817,7 +950,7 @@ func _accept() -> void:
 	else:
 		selected_id = ""
 	_refresh_entries()
-	back.grab_focus()
+	_restore_modal_focus()
 	if success:
 		_show_notice({"new": "SAVE CREATED.", "rename": "SAVE RENAMED.", "delete": "SAVE DELETED.", "overwrite": "SAVE OVERWRITTEN."}[action])
 	else:
@@ -844,6 +977,25 @@ func _controls(parent: Node) -> Array[Control]:
 	return result
 
 
+func _list_row(id: String) -> Button:
+	for child in list.get_children():
+		if child is Button and str(child.get_meta("save_id", "")) == id:
+			return child
+	return null
+
+
+func _is_detail_focus(focus: Control) -> bool:
+	if not is_instance_valid(focus):
+		return false
+	return (
+		focus == load_button
+		or focus == create_button
+		or focus == manage_button
+		or manage_box.is_ancestor_of(focus)
+		or details.is_ancestor_of(focus)
+	)
+
+
 func _foci(parent: Node) -> void:
 	var controls := _controls(parent)
 	for i in controls.size():
@@ -858,3 +1010,22 @@ func _foci(parent: Node) -> void:
 		if control is Button:
 			control.focus_neighbor_left = previous
 			control.focus_neighbor_right = next
+	if parent == panel:
+		var rows: Array[Control] = []
+		for child in list.get_children():
+			if child is Button and child.is_visible_in_tree() and not child.disabled:
+				rows.append(child)
+		_link_vertical(rows)
+		var actions: Array[Control] = []
+		for control in [load_button, create_button, manage_button]:
+			if control.is_visible_in_tree() and not control.disabled:
+				actions.append(control)
+		_link_vertical(actions)
+		if _manage_open and manage_box.visible:
+			_foci(manage_box)
+
+
+func _link_vertical(controls: Array[Control]) -> void:
+	for i in controls.size():
+		controls[i].focus_neighbor_top = controls[posmod(i - 1, controls.size())].get_path()
+		controls[i].focus_neighbor_bottom = controls[(i + 1) % controls.size()].get_path()

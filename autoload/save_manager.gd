@@ -504,6 +504,7 @@ func _entry(id: String, record: Dictionary) -> Dictionary:
 	var max_hp := Player.BASE_MAX_HP + int(Upgrades.param("heart", int(levels.get("heart", 0)), "hp", 0))
 	return {
 		"id": id, "name": record["name"], "progress": _progress(data), "time": record["saved_at"],
+		"stage_name": str(data["stage_name"]), "wave": int(data["wave"]), "kind": str(data["kind"]),
 		"campaign_version": StageData.checkpoint_version(data),
 		"automatic": record.get("save_kind", "manual") == "auto",
 		"valid": true, "message": "", "order": record["saved_unix"],

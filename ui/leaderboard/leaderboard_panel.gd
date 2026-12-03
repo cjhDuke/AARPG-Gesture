@@ -18,7 +18,6 @@ var _scroll: ScrollContainer
 var _status: Label
 var _identity: Label
 var _local_best: Label
-var _name_font: SystemFont
 var _close_button: Button
 var _near_button: Button
 var _refresh_button: Button
@@ -32,8 +31,6 @@ var _near_me := false
 func _ready() -> void:
 	layer = 30
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_name_font = SystemFont.new()
-	_name_font.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial", "sans-serif"])
 	_build()
 	visible = false
 	if not LeaderboardManager.board_changed.is_connected(_on_board_changed):
@@ -50,12 +47,12 @@ func _build() -> void:
 	_root = Control.new()
 	_root.name = "ModalRoot"
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_root.theme = DungeonTheme.THEME
+	_root.theme = SETTINGS_THEME.make_theme()
 	_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_root)
 	var blocker := ColorRect.new()
 	blocker.name = "InputBlocker"
-	blocker.color = Color(DungeonTheme.BACKGROUND, 0.82)
+	blocker.color = Color(SETTINGS_THEME.SHADOW, 0.82)
 	blocker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	blocker.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.add_child(blocker)
@@ -64,14 +61,15 @@ func _build() -> void:
 	panel.position = PANEL_RECT.position
 	panel.size = PANEL_RECT.size
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	panel.add_theme_stylebox_override("panel", SETTINGS_THEME.panel())
 	_root.add_child(panel)
 	var title := _label("LEADERBOARD", 20)
-	title.add_theme_font_override("font", DungeonTheme.TITLE_FONT)
+	title.add_theme_font_override("font", SETTINGS_THEME.HEADING_FONT)
 	title.position = Vector2(20, 12)
 	title.size = Vector2(360, 24)
 	panel.add_child(title)
-	_close_button = _button("X", Rect2(401, 8, 25, 22))
+	_close_button = _button("X", Rect2(401, 8, 25, 22), false)
+	_close_button.tooltip_text = "Close (Esc)"
 	_close_button.pressed.connect(close)
 	panel.add_child(_close_button)
 	for direction in ["top", "bottom", "left", "right"]:
@@ -79,7 +77,7 @@ func _build() -> void:
 	_status = _label("Loading leaderboard...", 9)
 	_status.position = Vector2(20, 39)
 	_status.size = Vector2(390, 16)
-	_status.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+	_status.add_theme_color_override("font_color", SETTINGS_THEME.TEXT)
 	panel.add_child(_status)
 	var header := Control.new()
 	header.position = Vector2(18, 57)
@@ -89,11 +87,11 @@ func _build() -> void:
 		var label := _label(spec[0], 8)
 		label.position.x = spec[1]
 		label.size = Vector2(spec[2], 14)
-		label.add_theme_color_override("font_color", DungeonTheme.MUTED)
+		label.add_theme_color_override("font_color", SETTINGS_THEME.MUTED)
 		header.add_child(label)
 	_scroll = ScrollContainer.new()
 	_scroll.position = Vector2(18, 73)
-	_scroll.size = Vector2(402, 98)
+	_scroll.size = Vector2(402, 90)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(_scroll)
 	_rows_box = VBoxContainer.new()
@@ -101,21 +99,21 @@ func _build() -> void:
 	_rows_box.add_theme_constant_override("separation", 1)
 	_scroll.add_child(_rows_box)
 	var divider := ColorRect.new()
-	divider.position = Vector2(18, 175)
+	divider.position = Vector2(18, 166)
 	divider.size = Vector2(402, 1)
-	divider.color = DungeonTheme.GOLD.darkened(0.25)
+	divider.color = SETTINGS_THEME.EDGE
 	panel.add_child(divider)
-	_identity = _label("CURRENT PLAYER  GUEST", 9)
-	_identity.position = Vector2(18, 176)
-	_identity.size = Vector2(402, 14)
-	_identity.add_theme_font_override("font", _name_font)
+	_identity = _label("CURRENT PLAYER  GUEST", 12)
+	_identity.position = Vector2(18, 168)
+	_identity.size = Vector2(402, 20)
+	_identity.add_theme_font_override("font", DungeonTheme.BODY_FONT)
 	_identity.clip_text = true
 	_identity.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_identity.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+	_identity.add_theme_color_override("font_color", SETTINGS_THEME.TEXT)
 	panel.add_child(_identity)
-	_local_best = _label("BEST KILLS  0   |   Sign in or complete a ranked run for your online best.", 8)
-	_local_best.position = Vector2(18, 190)
-	_local_best.size = Vector2(402, 12)
+	_local_best = _label("BEST KILLS  0", 8)
+	_local_best.position = Vector2(18, 188)
+	_local_best.size = Vector2(402, 16)
 	panel.add_child(_local_best)
 	_near_button = _button("NEAR ME", Rect2(18, 208, 90, 22))
 	_near_button.pressed.connect(_toggle_near_me)
@@ -128,34 +126,30 @@ func _build() -> void:
 	panel.add_child(_more_button)
 	_close_button.focus_neighbor_top = _close_button.get_path()
 	_close_button.focus_neighbor_bottom = _close_button.get_path()
-	var hint := _label("ESC / X: CLOSE", 8)
-	hint.position = Vector2(292, 213)
-	hint.size = Vector2(124, 12)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hint.add_theme_color_override("font_color", DungeonTheme.MUTED)
-	panel.add_child(hint)
 	_render_rows()
 
 
 func _label(value: String, font_size: int) -> Label:
 	var label := Label.new()
-	label.theme = DungeonTheme.THEME
+	label.theme = SETTINGS_THEME.make_theme()
 	label.add_theme_font_size_override("font_size", font_size)
 	label.text = value
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
 
 
-func _button(value: String, rect: Rect2) -> Button:
+func _button(value: String, rect: Rect2, show_focus_marker: bool = true) -> Button:
 	var button := Button.new()
 	# 先固定字号，再设置文字和尺寸，避免默认字号把按钮提前撑高。
-	button.theme = DungeonTheme.THEME
+	button.theme = SETTINGS_THEME.make_theme()
 	button.add_theme_font_size_override("font_size", 8)
 	button.text = value
 	button.position = rect.position
 	button.size = rect.size
 	# 挂入父节点并刷新主题最小尺寸后再收紧，避免保留构建期间的旧高度。
 	button.set_size.call_deferred(rect.size)
+	if show_focus_marker:
+		SETTINGS_THEME.add_focus_marker(button)
 	return button
 
 
@@ -207,7 +201,7 @@ func set_identity(display_name: String, best_kills: int) -> void:
 func _refresh_identity() -> void:
 	_identity.text = "CURRENT PLAYER  " + _player_name
 	_identity.tooltip_text = _player_name
-	_local_best.text = "BEST KILLS  %d   |   Sign in or complete a ranked run for your online best." % _best_kills
+	_local_best.text = "BEST KILLS  %d" % _best_kills
 
 
 func _on_board_changed() -> void:
@@ -294,19 +288,19 @@ func _render_live_state() -> void:
 		status += "  |  NEAR ME"
 	_status.text = status
 	if not AuthManager.authenticated:
-		_local_best.text = "BEST KILLS  %d   |   Sign in to see your online best." % _best_kills
+		_local_best.text = "BEST KILLS  %d" % _best_kills
 	else:
 		var personal_footer_error := not str(personal.get("error", "")).is_empty()
 		if personal_footer_error and not best.is_empty():
-			_local_best.text = _format_personal_best(best, "CACHED") if not best.is_empty() else "BEST KILLS  %d   |   Cached personal rank unavailable." % _best_kills
+			_local_best.text = _format_personal_best(best, "CACHED")
 		elif not best.is_empty():
 			_local_best.text = _format_personal_best(best, "CACHED" if bool(personal.get("loading", false)) else "YOUR BEST")
 		elif bool(personal.get("loading", false)):
-			_local_best.text = "BEST KILLS  %d   |   Loading your online best..." % _best_kills
+			_local_best.text = "BEST KILLS  %d   |   Loading online best..." % _best_kills
 		elif not str(personal.get("error", "")).is_empty():
 			_local_best.text = "BEST KILLS  %d   |   Online best unavailable." % _best_kills
 		else:
-			_local_best.text = "BEST KILLS  %d   |   Complete a ranked run for your online best." % _best_kills
+			_local_best.text = "BEST KILLS  %d" % _best_kills
 	_update_controls()
 
 
@@ -361,7 +355,7 @@ func _add_row(row: Dictionary, i: int, is_me: bool) -> void:
 	var is_personal_best := is_me or (_preview_mode and bool(row.get("is_me", false)))
 	line.set_meta("leaderboard_is_personal_best", is_personal_best)
 	if is_personal_best:
-		var style: StyleBox = SETTINGS_THEME.flat(Color(DungeonTheme.GOLD, 0.17), DungeonTheme.GOLD, 1)
+		var style: StyleBox = SETTINGS_THEME.flat(Color(SETTINGS_THEME.BUTTON_SURFACE, 0.72), SETTINGS_THEME.ACCENT, 1)
 		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 			style.set_content_margin(side, 0)
 		line.add_theme_stylebox_override("panel", style)
@@ -370,7 +364,7 @@ func _add_row(row: Dictionary, i: int, is_me: bool) -> void:
 	cells.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(cells)
 	var place := int(row.get("rank", i + 1))
-	var rank_color: Color = Color("#f0c45e") if place == 1 else (Color("#c6d0d5") if place == 2 else (Color("#c98b60") if place == 3 else DungeonTheme.TEXT))
+	var rank_color: Color = SETTINGS_THEME.ACCENT if place == 1 else (SETTINGS_THEME.TEXT if place <= 3 else SETTINGS_THEME.MUTED)
 	var rank := _label(str(place), 9)
 	rank.position.x = 0
 	rank.size = Vector2(42, 17)
@@ -380,8 +374,8 @@ func _add_row(row: Dictionary, i: int, is_me: bool) -> void:
 	player_name.clip_text = true
 	player_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	player_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	player_name.add_theme_font_override("font", _name_font)
-	player_name.add_theme_font_size_override("font_size", 9)
+	player_name.add_theme_font_override("font", DungeonTheme.BODY_FONT)
+	player_name.add_theme_font_size_override("font_size", 12)
 	player_name.text = full_name
 	player_name.position.x = 48
 	player_name.size = Vector2(176, 17)

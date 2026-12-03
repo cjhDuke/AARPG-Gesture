@@ -236,6 +236,7 @@ func _show_potion_prompt() -> void:
 func _offer_upgrade() -> void:
 	_set_step(Step.CHOOSE)
 	hud.hide_lesson()
+	actions.set_upgrade_open(true)
 	_menu = UpgradeMenu.new()
 	_menu.name = "UpgradeMenu"
 	_menu.setup(UPGRADES, controller.owned_levels())
@@ -246,6 +247,7 @@ func _offer_upgrade() -> void:
 
 func _on_upgrade_chosen(id: String) -> void:
 	_menu = null
+	actions.set_upgrade_open(false)
 	_trial_upgrade = id
 	controller.add_upgrade(id)
 	controller.add_psi(1.0)

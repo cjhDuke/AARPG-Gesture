@@ -4,6 +4,10 @@
 [ext_resource type="Texture2D" path="res://ui/theme/ui_icons.png" id="2_trophy"]
 [ext_resource type="AudioStream" path="res://levels/survival/congratulations.mp3" id="3_music"]
 
+[sub_resource type="AtlasTexture" id="AtlasTexture_crown"]
+atlas = ExtResource("2_trophy")
+region = Rect2(192, 224, 32, 32)
+
 [node name="SurvivalHud" type="CanvasLayer"]
 process_mode = 3
 layer = 3
@@ -29,36 +33,35 @@ mouse_filter = 2
 
 [node name="StatusLabel" type="Label" parent="Root/Gameplay"]
 unique_name_in_owner = true
-layout_mode = 1
-anchors_preset = 12
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_top = -19.0
-offset_bottom = -1.0
-grow_horizontal = 2
-grow_vertical = 0
+layout_mode = 0
+offset_left = 260.0
+offset_top = 251.0
+offset_right = 476.0
+offset_bottom = 265.0
+clip_text = true
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 0
-theme_override_font_sizes/font_size = 10
-text = "WAVE 1/5  KILLS 0  BEST 0"
-horizontal_alignment = 1
+theme_override_font_sizes/font_size = 8
+horizontal_alignment = 2
 
-[node name="BannerLabel" type="Label" parent="Root/Gameplay"]
+[node name="Banner" type="CenterContainer" parent="Root/Gameplay"]
 unique_name_in_owner = true
+visible = false
+texture_filter = 1
 layout_mode = 1
-anchors_preset = 14
-anchor_top = 0.5
 anchor_right = 1.0
-anchor_bottom = 0.5
-offset_top = -40.0
-offset_bottom = -8.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_constants/outline_size = 6
-theme_override_font_sizes/font_size = 32
-text = "WAVE 1"
+offset_top = 57.0
+offset_bottom = 85.0
+mouse_filter = 2
+
+[node name="Plate" type="PanelContainer" parent="Root/Gameplay/Banner"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BannerLabel" type="Label" parent="Root/Gameplay/Banner/Plate"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
 horizontal_alignment = 1
 
 [node name="ResultLayer" type="CanvasLayer" parent="."]
@@ -67,6 +70,7 @@ layer = 12
 [node name="ResultPanel" type="Control" parent="ResultLayer"]
 unique_name_in_owner = true
 visible = false
+texture_filter = 1
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -81,99 +85,184 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.129, 0.102, 0.125, 0.9)
+color = Color(0.055, 0.074, 0.098, 0.77)
 
-[node name="Trophy" type="Sprite2D" parent="ResultLayer/ResultPanel"]
-unique_name_in_owner = true
-texture_filter = 1
-position = Vector2(240, 64)
-scale = Vector2(2, 2)
-texture = ExtResource("2_trophy")
-region_enabled = true
-region_rect = Rect2(192, 224, 32, 32)
-
-[node name="ResultTitle" type="Label" parent="ResultLayer/ResultPanel"]
-unique_name_in_owner = true
+[node name="Center" type="CenterContainer" parent="ResultLayer/ResultPanel"]
 layout_mode = 1
-anchors_preset = 10
+anchors_preset = 15
 anchor_right = 1.0
-offset_top = 112.0
-offset_bottom = 144.0
+anchor_bottom = 1.0
 grow_horizontal = 2
-theme_override_font_sizes/font_size = 32
-text = "VICTORY"
-horizontal_alignment = 1
+grow_vertical = 2
+mouse_filter = 2
 
-[node name="ResultStats" type="Label" parent="ResultLayer/ResultPanel"]
+[node name="ResultFrame" type="PanelContainer" parent="ResultLayer/ResultPanel/Center"]
 unique_name_in_owner = true
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_top = 145.0
-offset_bottom = 161.0
-grow_horizontal = 2
-theme_override_font_sizes/font_size = 12
-text = "PROGRESS 0/9   TIME 00:00"
-horizontal_alignment = 1
-
-[node name="ResultExtra" type="Label" parent="ResultLayer/ResultPanel"]
-unique_name_in_owner = true
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_top = 161.0
-offset_bottom = 185.0
-grow_horizontal = 2
-theme_override_font_sizes/font_size = 8
-text = "KILLS 0   BEST KILLS 0"
-horizontal_alignment = 1
-
-[node name="RankingLabel" type="Label" parent="ResultLayer/ResultPanel"]
-unique_name_in_owner = true
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_top = 184.0
-offset_bottom = 196.0
-grow_horizontal = 2
-theme_override_font_sizes/font_size = 8
-text = "NOT RANKED - ONLINE RANKING NOT AVAILABLE"
-horizontal_alignment = 1
-
-[node name="Buttons" type="HBoxContainer" parent="ResultLayer/ResultPanel"]
-layout_mode = 1
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -138.0
-offset_top = 194.0
-offset_right = 138.0
-offset_bottom = 220.0
-grow_horizontal = 2
-theme_override_constants/separation = 5
-alignment = 1
-
-[node name="RetryButton" type="Button" parent="ResultLayer/ResultPanel/Buttons"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(82, 24)
+custom_minimum_size = Vector2(336, 0)
 layout_mode = 2
-focus_neighbor_left = NodePath("../TitleButton")
-focus_neighbor_right = NodePath("../TitleButton")
+
+[node name="Margin" type="MarginContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame"]
+layout_mode = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 7
+
+[node name="Content" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 9
+
+[node name="Trophy" type="TextureRect" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+texture = SubResource("AtlasTexture_crown")
+
+[node name="Heading" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="ResultTitle" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+horizontal_alignment = 1
+
+[node name="ResultLocation" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/Heading"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text_overrun_behavior = 3
+horizontal_alignment = 1
+
+[node name="MetricsFrame" type="PanelContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Metrics" type="HBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="ProgressMetric" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="ProgressCaption" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/ProgressMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5373, 0.5922, 0.6157, 1)
+theme_override_font_sizes/font_size = 9
+text = "PROGRESS"
+horizontal_alignment = 1
+
+[node name="ProgressValue" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/ProgressMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+horizontal_alignment = 1
+
+[node name="TimeMetric" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="TimeCaption" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/TimeMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5373, 0.5922, 0.6157, 1)
+theme_override_font_sizes/font_size = 9
+text = "TIME"
+horizontal_alignment = 1
+
+[node name="TimeValue" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/TimeMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+horizontal_alignment = 1
+
+[node name="KillsMetric" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="KillsCaption" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/KillsMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5373, 0.5922, 0.6157, 1)
+theme_override_font_sizes/font_size = 9
+text = "KILLS"
+horizontal_alignment = 1
+
+[node name="KillsValue" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/KillsMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+horizontal_alignment = 1
+
+[node name="BestMetric" type="VBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="BestCaption" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/BestMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.5373, 0.5922, 0.6157, 1)
+theme_override_font_sizes/font_size = 9
+text = "BEST KILLS"
+horizontal_alignment = 1
+
+[node name="BestValue" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/MetricsFrame/Metrics/BestMetric"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+horizontal_alignment = 1
+
+[node name="RankingLabel" type="Label" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 9
+horizontal_alignment = 1
+
+[node name="Buttons" type="HBoxContainer" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="RetryButton" type="Button" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PrimaryAction"
+theme_override_font_sizes/font_size = 11
 text = "RETRY"
 
-[node name="LeaderboardButton" type="Button" parent="ResultLayer/ResultPanel/Buttons"]
+[node name="LeaderboardButton" type="Button" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(82, 24)
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SecondaryAction"
+theme_override_font_sizes/font_size = 11
 text = "LEADERBOARD"
 
-[node name="TitleButton" type="Button" parent="ResultLayer/ResultPanel/Buttons"]
+[node name="TitleButton" type="Button" parent="ResultLayer/ResultPanel/Center/ResultFrame/Margin/Content/Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(82, 24)
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
-focus_neighbor_left = NodePath("../RetryButton")
-focus_neighbor_right = NodePath("../RetryButton")
-text = "TITLE"
+size_flags_horizontal = 3
+theme_type_variation = &"SecondaryAction"
+theme_override_font_sizes/font_size = 11
+text = "BACK TO TITLE"
 
 [node name="CongratsMusic" type="AudioStreamPlayer" parent="."]
 unique_name_in_owner = true

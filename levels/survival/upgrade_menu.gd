@@ -8,6 +8,7 @@ class_name UpgradeMenu extends CanvasLayer
 
 const APPEAR_SOUND : AudioStream = preload( "res://levels/survival/upgrade_appear.wav" )
 const CHOOSE_SOUND : AudioStream = preload( "res://levels/survival/upgrade_choose.wav" )
+const SKIN = preload( "res://ui/settings/settings_theme.gd" )
 
 const CARD_SIZE := Vector2( 132, 158 )
 const CARD_GAP : float = 10.0
@@ -18,7 +19,7 @@ const DESC_HEIGHT : float = 46.0
 ## 打开后多久之内不接受确认（毫秒）
 const CONFIRM_LOCK_MS : int = 400
 
-const COL_DIM := Color( 0.129, 0.102, 0.125, 0.64 )
+const COL_DIM := Color( 0.035, 0.047, 0.059, 0.72 )
 
 signal chosen( id : String )
 ## 供关卡接管 Esc，未连接时仍只吞掉按键。
@@ -64,17 +65,12 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child( root )
 
-	var title := _make_label( "CHOOSE UPGRADE", 24, DungeonTheme.TEXT )
+	var title := _make_label( "CHOOSE UPGRADE", 24, SKIN.TEXT )
+	title.add_theme_font_override("font", SKIN.HEADING_FONT)
 	title.set_anchors_preset( Control.PRESET_TOP_WIDE )
 	title.offset_top = 26.0
 	title.offset_bottom = 54.0
 	root.add_child( title )
-
-	var hint := _make_label( "ARROWS / A D: SELECT   ENTER / CLICK: CONFIRM", 10, DungeonTheme.TEXT )
-	hint.set_anchors_preset( Control.PRESET_TOP_WIDE )
-	hint.offset_top = 232.0
-	hint.offset_bottom = 248.0
-	root.add_child( hint )
 
 	var n := _ids.size()
 	var total_w := n * CARD_SIZE.x + ( n - 1 ) * CARD_GAP
@@ -201,14 +197,15 @@ class Card extends Control:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 	func _ready() -> void:
-		_add_text( Upgrades.display_name( upgrade_id ), 66.0, 20.0, 14, DungeonTheme.TEXT )
+		var name_label := _add_text( Upgrades.display_name( upgrade_id ), 66.0, 20.0, 14, UpgradeMenu.SKIN.TEXT )
+		name_label.add_theme_font_override("font", UpgradeMenu.SKIN.HEADING_FONT)
 		var lv_text := "NEW" if from_level == 0 else "LV %d > %d" % [ from_level, from_level + 1 ]
-		_add_text( lv_text, 88.0, 16.0, 12, DungeonTheme.PSI )
-		_add_text( Upgrades.level_desc( upgrade_id, from_level + 1 ), DESC_TOP, DESC_HEIGHT, 12, DungeonTheme.TEXT )
+		_add_text( lv_text, 88.0, 16.0, 12, UpgradeMenu.SKIN.ACCENT if from_level > 0 else UpgradeMenu.SKIN.TEXT )
+		_add_text( Upgrades.level_desc( upgrade_id, from_level + 1 ), DESC_TOP, DESC_HEIGHT, 12, UpgradeMenu.SKIN.TEXT )
 
-	func _add_text( text : String, top : float, height : float, font_size : int, color : Color ) -> void:
+	func _add_text( text : String, top : float, height : float, font_size : int, color : Color ) -> Label:
 		var label := Label.new()
-		label.theme = DungeonTheme.THEME
+		label.theme = UpgradeMenu.SKIN.make_theme()
 		# 先启用换行并锁住卡片内宽，再写 text；否则未换行的整句最小宽度会撑大 Label。
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var text_size := Vector2( CARD_SIZE.x - 20.0, height )
@@ -224,11 +221,23 @@ class Card extends Control:
 		label.add_theme_color_override( "font_color", color )
 		label.text = text
 		add_child( label )
+		return label
 
 	func set_selected( on : bool ) -> void:
 		selected = on
 		queue_redraw()
 
 	func _draw() -> void:
-		DungeonTheme.draw_panel( self, Rect2( Vector2.ZERO, size ), selected )
+		draw_style_box( UpgradeMenu.SKIN.panel(), Rect2( Vector2.ZERO, size ) )
+		if selected:
+			# Match the slate theme's short focus cuts without covering card text.
+			var accent := UpgradeMenu.SKIN.ACCENT
+			# A hard-pixel pointer sits in the clear gap left of the icon (icon starts at x=42).
+			draw_rect( Rect2( 28, 34, 7, 3 ), accent )
+			draw_rect( Rect2( 33, 32, 3, 7 ), accent )
+			draw_rect( Rect2( 36, 34, 3, 3 ), accent )
+			draw_rect( Rect2( 8, 28, 2, 14 ), accent )
+			draw_rect( Rect2( 8, 28, 10, 2 ), accent )
+			draw_rect( Rect2( size.x - 10, size.y - 30, 2, 14 ), accent )
+			draw_rect( Rect2( size.x - 18, size.y - 18, 10, 2 ), accent )
 		Upgrades.draw_icon( self, upgrade_id, Vector2( size.x * 0.5, 36.0 ), 48.0 )

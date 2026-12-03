@@ -1,6 +1,6 @@
 class_name DungeonTheme extends RefCounted
 ## Shared palette, typography and native-pixel nine-patch panels.
-const BODY_FONT: Font = preload("res://ui/fonts/abaddon_light.ttf")
+const BODY_FONT: Font = preload("res://ui/fonts/pixel_body.tres")
 const TITLE_FONT: Font = preload("res://ui/fonts/dungeon_font.ttf")
 const THEME: Theme = preload("res://ui/theme/dungeon_theme.tres")
 const BACKGROUND: Color = Color("#211a20")

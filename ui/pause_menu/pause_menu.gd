@@ -7,6 +7,7 @@ signal hidden
 const TITLE_SCENE := "res://ui/title/title_scene.tscn"
 const SKIN = preload("res://ui/settings/settings_theme.gd")
 const ITEMS_TEXTURE = preload("res://levels/survival/pickups/items.png")
+enum Page { MENU, INVENTORY, SETTINGS }
 
 var bag_provider: Callable
 var item_user: Callable
@@ -15,15 +16,22 @@ var restart_handler: Callable
 var is_paused := false
 var root: Control
 var _panel: Panel
+var _inset: Panel
+var _bag_scroll: ScrollContainer
 var _bag: VBoxContainer
 var _game: GridContainer
 var _audio: VBoxContainer
+var _controls: VBoxContainer
+var _menu: VBoxContainer
+var _content: Control
+var _controls_scroll: ScrollContainer
+var _inventory_button: Button
+var _settings_button: Button
+var _controls_tab: Button
 var _resume: Button
 var _restart: Button
 var _title: Button
 var _saved_games: Button
-var _slot_status: Label
-var _game_tab: Button
 var _audio_tab: Button
 var _import_gesture: Button
 var _gesture_dialog: FileDialog
@@ -42,6 +50,15 @@ var _previous_focus: Control
 var _previous_pause := false
 var _previous_mode := Node.PROCESS_MODE_ALWAYS
 var _title_context := false
+var _page := Page.MENU
+var _camera_preview: TextureRect
+var _preview_placeholder: Label
+var _calibrate: Button
+var _guidance_button: Button
+var _camera_status: Label
+var _gesture_status: Label
+var _tabs: HBoxContainer
+var _heading: Label
 var _sliders: Dictionary = {}
 var _values: Dictionary = {}
 
@@ -53,6 +70,12 @@ func _ready() -> void:
 		AudioManager.connect("volume_changed", _on_volume_changed)
 	if AudioManager.has_signal("storage_error"):
 		AudioManager.connect("storage_error", _on_storage_error)
+	if GestureInput.has_signal("frame_updated"):
+		GestureInput.frame_updated.connect(_on_camera_frame)
+	if GestureInput.has_signal("connection_changed"):
+		GestureInput.connection_changed.connect(_on_camera_connection)
+	if GestureInput.has_signal("state_updated"):
+		GestureInput.state_updated.connect(_on_gesture_state)
 
 func clear_level_hooks() -> void:
 	bag_provider = Callable()
@@ -65,6 +88,10 @@ func _input(event: InputEvent) -> void:
 	if is_paused and (event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel")):
 		if _confirm.visible:
 			_cancel_confirmation()
+		elif _page == Page.SETTINGS:
+			_close_settings()
+		elif _page == Page.INVENTORY:
+			_show_menu(_inventory_button)
 		else:
 			hide_pause_menu()
 		get_viewport().set_input_as_handled()
@@ -117,7 +144,7 @@ func _open(from_title: bool) -> void:
 	_refresh()
 	is_paused = true
 	visible = true
-	_set_page(false)
+	_show_settings() if from_title else _show_menu(_resume)
 	shown.emit()
 
 func hide_pause_menu() -> void:
@@ -162,6 +189,212 @@ func _button(text: String, parent: Node, callback: Callable) -> Button:
 	button.pressed.connect(callback)
 	return button
 
+func _build_controls() -> void:
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 12)
+	_controls.add_child(columns)
+	var guide := VBoxContainer.new()
+	guide.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	guide.add_theme_constant_override("separation", 3)
+	columns.add_child(guide)
+	guide.add_child(_label("KEYBOARD", 12))
+	guide.add_child(_label("Move  WASD / Arrow keys\nAttack  Z / J   Ability  L\nItems  Q Apple / E Potion", 10))
+	guide.add_child(_label("GESTURE", 12))
+	guide.add_child(_label("Open hand to guide\nClose fist to throw", 10))
+	var debug := _label("F1 PREVIEW   F2 PHASE   F3 RESCAN\nF4 ROI   F5 RECORD", 8)
+	debug.add_theme_color_override("font_color", SKIN.MUTED)
+	guide.add_child(debug)
+
+	var camera := VBoxContainer.new()
+	camera.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	camera.add_theme_constant_override("separation", 3)
+	columns.add_child(camera)
+	_guidance_button = _button("GUIDANCE: GESTURE", camera, _toggle_gesture_guidance)
+	_guidance_button.custom_minimum_size.y = 21
+	_guidance_button.add_theme_font_size_override("font_size", 9)
+	SKIN.add_focus_marker(_guidance_button)
+	_camera_status = _label("CAMERA: OFFLINE", 9)
+	camera.add_child(_camera_status)
+	_gesture_status = _label("GESTURE: NO HAND", 9)
+	camera.add_child(_gesture_status)
+	var preview := Panel.new()
+	preview.custom_minimum_size.y = 51
+	preview.add_theme_stylebox_override("panel", SKIN.inset())
+	camera.add_child(preview)
+	_camera_preview = TextureRect.new()
+	_camera_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_camera_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_camera_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_camera_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.add_child(_camera_preview)
+	_camera_preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_preview_placeholder = _label("", 9)
+	_preview_placeholder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_preview_placeholder.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_preview_placeholder.add_theme_color_override("font_color", SKIN.MUTED)
+	preview.add_child(_preview_placeholder)
+	_preview_placeholder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_calibrate = _button("CALIBRATE CAMERA", camera, GestureInput.request_calibrate)
+	_calibrate.custom_minimum_size.y = 21
+	_calibrate.add_theme_font_size_override("font_size", 10)
+	SKIN.add_focus_marker(_calibrate)
+	_import_gesture = _button("IMPORT GESTURE SETTINGS", camera, _choose_gesture_state)
+	_import_gesture.custom_minimum_size.y = 21
+	_import_gesture.add_theme_font_size_override("font_size", 9)
+	SKIN.add_focus_marker(_import_gesture)
+	_import_gesture.hide()
+
+func _on_camera_frame(texture: ImageTexture) -> void:
+	_camera_preview.texture = texture if GestureInput.connected else null
+	_update_preview_placeholder()
+
+func _on_camera_connection(connected: bool) -> void:
+	if not connected:
+		_camera_preview.texture = null
+	_update_preview_placeholder()
+	_update_camera_status()
+	if is_paused and _page == Page.SETTINGS:
+		_update_focus()
+
+func _update_preview_placeholder() -> void:
+	_preview_placeholder.visible = _camera_preview.texture == null
+	_preview_placeholder.text = "WAITING FOR PREVIEW" if GestureInput.connected else ""
+
+func _update_camera_status() -> void:
+	_guidance_button.text = "GUIDANCE: GESTURE" if GestureInput.gesture_guidance else "GUIDANCE: KEYBOARD"
+	_calibrate.disabled = not GestureInput.connected
+	if GestureInput.calibrating:
+		_camera_status.text = "CAMERA: CALIBRATING / KEEP HAND OUT"
+	elif GestureInput.calibrated:
+		_camera_status.text = "CAMERA: READY"
+	else:
+		_camera_status.text = "CAMERA: CALIBRATION NEEDED" if GestureInput.connected else "CAMERA: OFFLINE"
+	var gesture := str(GestureInput.last_state.get("gesture", "none")).to_upper()
+	_gesture_status.text = "GESTURE: %s" % (gesture if GestureInput.hand_present else "NO HAND")
+	_gesture_status.visible = GestureInput.connected and GestureInput.calibrated
+
+func _toggle_gesture_guidance() -> void:
+	if GestureInput.set_gesture_guidance(not GestureInput.gesture_guidance) != OK:
+		_feedback.text = "Could not save guidance preference."
+		return
+	_feedback.text = ""
+	_update_camera_status()
+
+func _on_gesture_state(_state: Dictionary) -> void:
+	_update_camera_status()
+
+func _on_close_pressed() -> void:
+	if _title_context:
+		hide_pause_menu()
+	elif _page == Page.SETTINGS:
+		_close_settings()
+	elif _page == Page.INVENTORY:
+		_show_menu(_inventory_button)
+	else:
+		hide_pause_menu()
+
+func _show_menu(focus: Control = null) -> void:
+	_page = Page.MENU
+	_set_panel_size(272, 178)
+	_heading.text = "PAUSED"
+	_inset.visible = false
+	_menu.visible = true
+	_game.visible = not _title_context
+	_content.position = Vector2(20, 34)
+	_content.size = Vector2(232, 128)
+	_menu.position = Vector2.ZERO
+	_menu.size = Vector2(232, 84)
+	_game.position = Vector2(0, 88)
+	_game.size = Vector2(232, 28)
+	_controls.visible = false
+	_controls_scroll.visible = false
+	_audio.visible = false
+	_tabs.visible = false
+	_close.text = "X"
+	_update_focus()
+	var target: Control = focus if is_instance_valid(focus) else _resume
+	target.grab_focus()
+
+func _show_inventory() -> void:
+	_page = Page.INVENTORY
+	_set_panel_size(340, 240)
+	_heading.text = "INVENTORY"
+	_inset.visible = true
+	_inset.position = Vector2(16, 42)
+	_inset.size = Vector2(308, 166)
+	_bag_scroll.size = Vector2(294, 154)
+	_menu.visible = false
+	_game.visible = false
+	_controls.visible = false
+	_controls_scroll.visible = false
+	_audio.visible = false
+	_tabs.visible = false
+	_close.text = "BACK"
+	_update_focus()
+	_focus_inventory()
+
+func _focus_inventory() -> void:
+	var inventory_controls := _focusables(_inset)
+	if not inventory_controls.is_empty():
+		inventory_controls[0].grab_focus()
+	else:
+		_close.grab_focus()
+
+func _show_settings() -> void:
+	_page = Page.SETTINGS
+	_set_panel_size(440, 240)
+	_inset.visible = false
+	_menu.visible = false
+	_game.visible = false
+	_controls.visible = true
+	_controls_scroll.visible = true
+	_audio.visible = false
+	_tabs.visible = true
+	_tabs.position = Vector2(18, 42)
+	_tabs.size = Vector2(404, 26)
+	_content.position = Vector2(18, 76)
+	_content.size = Vector2(404, 145)
+	_controls_scroll.position = Vector2.ZERO
+	_controls_scroll.size = _content.size
+	_audio.position = Vector2.ZERO
+	_audio.size = _content.size
+	_heading.text = "SETTINGS"
+	_close.text = "BACK"
+	_set_settings_page(false)
+
+func _close_settings() -> void:
+	if _title_context:
+		hide_pause_menu()
+	else:
+		_show_menu(_settings_button)
+
+func _set_settings_page(audio_page: bool) -> void:
+	_controls.visible = not audio_page
+	_controls_scroll.visible = not audio_page
+	_audio.visible = audio_page
+	_import_gesture.visible = _can_import_gesture() and not audio_page
+	_controls_tab.set_pressed_no_signal(not audio_page)
+	_audio_tab.set_pressed_no_signal(audio_page)
+	if not audio_page:
+		_update_camera_status()
+	_update_focus()
+	if audio_page:
+		_sliders[&"Master"].grab_focus()
+	else:
+		_controls_tab.grab_focus()
+
+func _set_panel_size(width: float, height: float) -> void:
+	_panel.offset_left = -width * 0.5
+	_panel.offset_right = width * 0.5
+	_panel.offset_top = -height * 0.5
+	_panel.offset_bottom = height * 0.5
+	var close_width := 28.0 if _page == Page.MENU else 51.0
+	_close.size = Vector2(close_width, 24)
+	_close.position = Vector2(width - 16 - _close.size.x, 8)
+	_heading.size.x = width - 72
+	_feedback.size.x = width - 36
+	_feedback.position.y = height - 14
+
 func _build() -> void:
 	root = Control.new()
 	add_child(root)
@@ -169,7 +402,7 @@ func _build() -> void:
 	root.theme = SKIN.make_theme()
 	root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	var dim := ColorRect.new()
-	dim.color = Color(DungeonTheme.BACKGROUND, 0.78)
+	dim.color = Color(SKIN.SURFACE, 0.78)
 	root.add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_panel = Panel.new()
@@ -179,51 +412,85 @@ func _build() -> void:
 	_panel.offset_right = 220
 	_panel.offset_top = -120
 	_panel.offset_bottom = 120
-	_panel.add_theme_stylebox_override("panel", DungeonTheme.panel())
-	var heading := _label("SETTINGS", 24)
-	heading.add_theme_font_override("font", DungeonTheme.TITLE_FONT)
-	_place(heading, _panel, Rect2(18, 9, 350, 28))
-	_close = _button("X", _panel, hide_pause_menu)
-	_close.tooltip_text = "Close settings (Esc)"
+	_panel.add_theme_stylebox_override("panel", SKIN.panel())
+	_heading = _label("PAUSED", 24)
+	_heading.add_theme_font_override("font", SKIN.HEADING_FONT)
+	_place(_heading, _panel, Rect2(18, 9, 350, 28))
+	_close = _button("X", _panel, _on_close_pressed)
+	_close.tooltip_text = "Back (Esc)"
+	_close.custom_minimum_size.y = 24
 	_close.position = Vector2(396, 9)
 	_close.size = Vector2(28, 28)
-	var inset := Panel.new()
-	inset.add_theme_stylebox_override("panel", SKIN.flat(DungeonTheme.BACKGROUND, DungeonTheme.GOLD))
-	_place(inset, _panel, Rect2(16, 42, 164, 124))
-	var scroll := ScrollContainer.new()
-	_place(scroll, inset, Rect2(7, 5, 150, 112))
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_inset = Panel.new()
+	_inset.add_theme_stylebox_override("panel", SKIN.inset())
+	_place(_inset, _panel, Rect2(16, 42, 164, 166))
+	_bag_scroll = ScrollContainer.new()
+	_place(_bag_scroll, _inset, Rect2(7, 5, 150, 154))
+	_bag_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_bag = VBoxContainer.new()
 	_bag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_bag.add_theme_constant_override("separation", 4)
-	scroll.add_child(_bag)
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 0)
-	_place(tabs, _panel, Rect2(194, 42, 230, 26))
-	_game_tab = _button("GAME", tabs, _set_page.bind(false))
-	_audio_tab = _button("AUDIO", tabs, _set_page.bind(true))
-	_game_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bag_scroll.add_child(_bag)
+	_tabs = HBoxContainer.new()
+	_tabs.add_theme_constant_override("separation", 4)
+	_place(_tabs, _panel, Rect2(18, 42, 404, 26))
+	_controls_tab = _button("CONTROLS", _tabs, _set_settings_page.bind(false))
+	SKIN.add_focus_marker(_controls_tab)
+	_audio_tab = _button("AUDIO", _tabs, _set_settings_page.bind(true))
+	SKIN.add_focus_marker(_audio_tab)
+	_controls_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_audio_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for tab in [_game_tab, _audio_tab]:
+	for tab in [_controls_tab, _audio_tab]:
 		tab.toggle_mode = true
 		tab.theme_type_variation = &"SettingsTab"
+	_content = Control.new()
+	_place(_content, _panel, Rect2(18, 76, 404, 132))
+	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu = VBoxContainer.new()
+	_menu.add_theme_constant_override("separation", 2)
+	_place(_menu, _content, Rect2(0, 0, 300, 84))
+	_resume = _button("RESUME", _menu, hide_pause_menu)
+	_resume.theme_type_variation = &"PrimaryAction"
+	SKIN.add_focus_marker(_resume)
+	_inventory_button = _button("INVENTORY", _menu, _show_inventory)
+	SKIN.add_focus_marker(_inventory_button)
+	_saved_games = _button("SAVED GAMES", _menu, _open_saved_games)
+	SKIN.add_focus_marker(_saved_games)
+	_settings_button = _button("SETTINGS", _menu, _show_settings)
+	SKIN.add_focus_marker(_settings_button)
+	for button in [_resume, _inventory_button, _saved_games, _settings_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 19
+		button.add_theme_font_size_override("font_size", 10)
 	_game = GridContainer.new()
-	_game.columns = 2
-	_game.add_theme_constant_override("h_separation", 5)
-	_game.add_theme_constant_override("v_separation", 5)
-	_place(_game, _panel, Rect2(194, 77, 230, 100))
-	_resume = _button("RESUME", _game, hide_pause_menu)
-	_restart = _button("RESTART", _game, _ask.bind("Restart this run?", _restart_run))
-	_saved_games = _button("SAVED GAMES", _game, _open_saved_games)
-	_title = _button("TITLE", _game, _ask.bind("Leave this run?", _return_title))
+	_game.columns = 3
+	_game.add_theme_constant_override("h_separation", 4)
+	_game.add_theme_constant_override("v_separation", 2)
+	_place(_game, _content, Rect2(0, 88, 300, 28))
+	_restart = _button("RESTART RUN", _game, _ask.bind("Restart this run?", _restart_run))
+	_title = _button("BACK TO TITLE", _game, _ask.bind("Leave this run?", _return_title))
 	_title.tooltip_text = "Return to title screen"
-	_button("QUIT", _game, _ask.bind("Quit the game?", _quit_game))
+	var quit_button := _button("EXIT GAME", _game, _ask.bind("Exit the game?", _quit_game))
 	for child in _game.get_children():
 		if child is Button:
 			child.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			child.custom_minimum_size.y = 22
+			child.add_theme_font_size_override("font_size", 8)
+			child.theme_type_variation = &"SecondaryAction"
+	_game.visible = false
+	_controls = VBoxContainer.new()
+	_controls.add_theme_constant_override("separation", 4)
+	_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_controls_scroll = ScrollContainer.new()
+	_controls_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_place(_controls_scroll, _content, Rect2(0, 0, 404, 132))
+	_controls_scroll.add_child(_controls)
+	_controls_scroll.visible = false
+	_build_controls()
+	_controls.visible = false
 	_audio = VBoxContainer.new()
 	_audio.add_theme_constant_override("separation", 6)
-	_place(_audio, _panel, Rect2(194, 77, 230, 139))
+	_place(_audio, _content, Rect2(0, 0, 404, 132))
 	for bus: StringName in [&"Master", &"Music", &"SFX"]:
 		var row := VBoxContainer.new()
 		row.add_theme_constant_override("separation", 1)
@@ -239,30 +506,37 @@ func _build() -> void:
 		var slider := HSlider.new()
 		slider.max_value = 1.0
 		slider.step = 0.01
-		slider.custom_minimum_size = Vector2(230, 16)
+		slider.custom_minimum_size = Vector2(380, 16)
 		slider.value_changed.connect(_set_volume.bind(bus))
 		row.add_child(slider)
 		_sliders[bus] = slider
-	_import_gesture = _button("IMPORT GESTURE SETTINGS", _audio, _choose_gesture_state)
-	_import_gesture.custom_minimum_size.y = 18
-	_import_gesture.visible = false
 	_gesture_dialog = FileDialog.new()
+	var picker_theme := SKIN.make_theme().duplicate() as Theme
+	picker_theme.default_font_size = 10
+	picker_theme.set_font_size("font_size", "LineEdit", 10)
+	picker_theme.set_font_size("font_size", "Button", 10)
+	picker_theme.set_font_size("title_font_size", "Window", 11)
+	picker_theme.set_stylebox("embedded_border", "Window", SKIN.panel())
+	picker_theme.set_stylebox("embedded_unfocused_border", "Window", SKIN.panel())
+	picker_theme.set_stylebox("panel", "AcceptDialog", SKIN.inset())
+	_gesture_dialog.theme = picker_theme
 	_gesture_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_gesture_dialog.mode_overrides_title = false
+	_gesture_dialog.title = "Choose Gesture State"
 	_gesture_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_gesture_dialog.display_mode = FileDialog.DISPLAY_LIST
 	_gesture_dialog.filters = PackedStringArray(["*.json ; Gesture state"])
 	_gesture_dialog.file_selected.connect(_import_gesture_state)
+	_gesture_dialog.file_selected.connect(_restore_import_focus.unbind(1))
+	_gesture_dialog.canceled.connect(_restore_import_focus)
+	_gesture_dialog.use_native_dialog = OS.has_feature("windows")
 	add_child(_gesture_dialog)
-	_slot_status = _label("", 8)
-	_slot_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_slot_status.clip_text = true
-	_slot_status.max_lines_visible = 3
-	_place(_slot_status, _panel, Rect2(18, 178, 404, 36))
-	_feedback = _label("ESC  CLOSE    /    ARROWS  SELECT", 8)
+	_feedback = _label("", 8)
 	_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_feedback.clip_text = true
 	_feedback.max_lines_visible = 2
 	_feedback.mouse_filter = Control.MOUSE_FILTER_PASS
-	_place(_feedback, _panel, Rect2(18, 216, 404, 22))
+	_place(_feedback, _panel, Rect2(18, 226, 404, 12))
 	_build_confirmation()
 
 func _build_confirmation() -> void:
@@ -280,13 +554,13 @@ func _build_confirmation() -> void:
 	dialog.offset_right = 148
 	dialog.offset_top = -56
 	dialog.offset_bottom = 56
-	dialog.add_theme_stylebox_override("panel", DungeonTheme.panel())
+	dialog.add_theme_stylebox_override("panel", SKIN.panel())
 	_confirm_text = _label("")
 	_confirm_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(_confirm_text, dialog, Rect2(12, 17, 272, 22))
 	_confirm_note = _label("CURRENT PROGRESS WILL BE LOST", 9)
 	_confirm_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_confirm_note.add_theme_color_override("font_color", DungeonTheme.GOLD_BRIGHT)
+	_confirm_note.add_theme_color_override("font_color", SKIN.MUTED)
 	_place(_confirm_note, dialog, Rect2(12, 42, 272, 14))
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 10)
@@ -298,11 +572,11 @@ func _build_confirmation() -> void:
 	_confirm.visible = false
 
 func _refresh() -> void:
-	_feedback.text = "ESC  CLOSE    /    ARROWS  SELECT"
+	_feedback.text = ""
 	_feedback.tooltip_text = ""
-	_feedback.add_theme_color_override("font_color", SKIN.INK)
+	_feedback.add_theme_color_override("font_color", SKIN.TEXT)
 	if LevelManager.practice_mode:
-		_feedback.text = "Practice mode: saving and loading are disabled.\nNo checkpoint is written in practice."
+		_feedback.text = "Practice mode: saving and loading are disabled."
 	if int(AudioManager.get("last_settings_error")) != OK:
 		_on_storage_error(&"load", int(AudioManager.get("last_settings_error")))
 	for child in _bag.get_children():
@@ -317,7 +591,7 @@ func _refresh() -> void:
 	bag_icon.texture = bag_texture
 	heading.add_child(bag_icon)
 	var bag_title := _label("BAG", 24)
-	bag_title.add_theme_font_override("font", DungeonTheme.TITLE_FONT)
+	bag_title.add_theme_font_override("font", SKIN.HEADING_FONT)
 	bag_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	heading.add_child(bag_title)
 	_bag.add_child(heading)
@@ -349,7 +623,7 @@ func _refresh() -> void:
 			if row.has("kind"):
 				var kind := int(row["kind"])
 				var use := _button("USE %s" % ("Q" if kind == Pickup.Kind.APPLE else "E"), line, _use_bag_item.bind(kind))
-				use.custom_minimum_size.y = 16
+				use.custom_minimum_size.y = 20
 				use.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 				use.add_theme_font_size_override("font_size", 8)
 				use.disabled = not bool(row.get("can_use", false))
@@ -364,40 +638,28 @@ func _refresh() -> void:
 		var welcome := _label("PSI HAND\n\nSOUND SETTINGS\n\nChanges apply instantly.", 12)
 		welcome.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_bag.add_child(welcome)
-	_resume.text = "BACK" if _title_context else "RESUME"
+	_resume.text = "RESUME"
 	_restart.visible = not _title_context and restart_handler.is_valid()
 	_title.visible = not _title_context
 	_saved_games.visible = not _title_context
-	_import_gesture.visible = _can_import_gesture() and _audio.visible
+	_import_gesture.visible = _can_import_gesture() and _controls.visible
 	for bus: StringName in _sliders:
 		if AudioManager.has_method("get_bus_volume"):
 			_on_volume_changed(bus, float(AudioManager.call("get_bus_volume", bus)))
 		_sliders[bus].editable = AudioManager.has_method("set_bus_volume")
-	_slot_status.text = "Manage saved checkpoints from SAVED GAMES." if not _title_context else "SAVED GAMES is available from the title menu."
 
 func _use_bag_item(kind: int) -> void:
 	if not item_user.is_valid() or not bool(item_user.call(kind)):
 		return
 	_refresh()
+	if _page != Page.INVENTORY:
+		return
 	_update_focus()
 	var button: Button = _bag_use_buttons.get(kind)
 	if is_instance_valid(button) and not button.disabled:
 		button.grab_focus()
 	else:
-		_resume.grab_focus() if _game.visible else _sliders[&"Master"].grab_focus()
-
-func _set_page(audio_page: bool) -> void:
-	_game.visible = not audio_page
-	_audio.visible = audio_page
-	_import_gesture.visible = _can_import_gesture() and audio_page
-	_slot_status.visible = not audio_page
-	_game_tab.set_pressed_no_signal(not audio_page)
-	_audio_tab.set_pressed_no_signal(audio_page)
-	_update_focus()
-	if audio_page:
-		_sliders[&"Master"].grab_focus()
-	else:
-		_resume.grab_focus()
+		_focus_inventory()
 
 func _focusables(node: Node) -> Array[Control]:
 	var controls: Array[Control] = []
@@ -435,6 +697,21 @@ func _navigate_focus(event: InputEvent) -> void:
 		direction = Vector2.RIGHT
 	else:
 		return
+	if _page == Page.MENU and direction.y != 0.0:
+		var menu_controls: Array[Control] = [_resume, _inventory_button, _saved_games, _settings_button]
+		if _game.visible:
+			for secondary in _game.get_children():
+				if secondary is Button and secondary.is_visible_in_tree() and not secondary.disabled:
+					menu_controls.append(secondary)
+		var menu_focus := get_viewport().gui_get_focus_owner()
+		var menu_index := menu_controls.find(menu_focus)
+		if menu_index >= 0 or (menu_focus == null and direction == Vector2.DOWN):
+			get_viewport().set_input_as_handled()
+			var start_index := 0 if menu_index < 0 else menu_index
+			var step := 1 if direction.y > 0.0 else -1
+			var target_index := posmod(start_index + step, menu_controls.size())
+			menu_controls[target_index].grab_focus()
+			return
 	var controls := _focusables(_confirm if _confirm.visible else _panel)
 	var current := get_viewport().gui_get_focus_owner()
 	if current is HSlider and current in controls and direction.x != 0.0:
@@ -567,7 +844,15 @@ func _on_storage_error(operation: StringName, error: int) -> void:
 	_feedback.tooltip_text = "%s: %s (%d)" % [String(operation), error_string(error), error]
 
 func _choose_gesture_state() -> void:
-	_gesture_dialog.popup_centered(Vector2i(700, 460))
+	if _gesture_dialog.use_native_dialog and DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		_gesture_dialog.popup_centered()
+		return
+	_gesture_dialog.popup_centered_clamped(Vector2i(420, 215), 0.9)
+
+func _restore_import_focus() -> void:
+	if _confirm.visible:
+		return
+	_import_gesture.call_deferred("grab_focus")
 
 
 func _can_import_gesture() -> bool:
@@ -601,6 +886,7 @@ func _import_gesture_state(source: String) -> void:
 	var index := int(value)
 	if FileAccess.file_exists(target):
 		_ask("Replace current gesture settings?", _commit_gesture_import.bind(target, index), false, true, "CURRENT SETTINGS WILL BE REPLACED")
+		_action_focus = _import_gesture
 	else:
 		await _commit_gesture_import(target, index)
 
