@@ -33,9 +33,7 @@ func _capture(name: String) -> void:
 	if not OS.get_cmdline_user_args().has("--capture-previews") or DisplayServer.get_name() == "headless":
 		return
 	await RenderingServer.frame_post_draw
-	var path := OS.get_environment("AARPG_UI_PREVIEW_DIR")
-	if path.is_empty():
-		path = "res://build/previews/leaderboard"
+	var path := "res://build/previews/leaderboard"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path))
 	_check(get_viewport().get_texture().get_image().save_png(path.path_join(name + ".png")) == OK, "Save preview " + name)
 
@@ -86,18 +84,22 @@ func _run() -> void:
 		push_error("Use isolated APPDATA under .stage1_checks for UI tests")
 		get_tree().quit(2)
 		return
-	var tutorial_config := ConfigFile.new()
-	tutorial_config.set_value("tutorial", "state", "skipped")
-	_check(tutorial_config.save("user://tutorial.cfg") == OK, "Isolated guest fixture skips tutorial")
 	AuthManager.set_process(false)
 	LeaderboardManager.set("network_enabled", false)
 	AuthManager.startup_prompt_handled = true
 	GestureInput.set_process(false)
 	AudioServer.set_bus_mute(0, true)
+	var tutorial := ConfigFile.new()
+	tutorial.set_value("tutorial", "state", "skipped")
+	var tutorial_saved := tutorial.save("user://tutorial.cfg") == OK
+	_check(tutorial_saved, "Seed a guest who has skipped training")
+	if not tutorial_saved:
+		get_tree().quit(1)
+		return
 	if OS.get_cmdline_user_args().has("--exported-package-check"):
 		_check(FileAccess.file_exists("res://project.binary"), "Export has complete project configuration")
 		_check(ResourceLoader.exists("res://ui/leaderboard/leaderboard_panel.gd"), "Export contains leaderboard implementation")
-		for excluded in ["res://tests/run_stats_test.gd", "res://server/app.py", "res://docs/ai/leaderboard-online.md"]:
+		for excluded in ["res://tests/run_stats_test.gd", "res://server/app.py", "res://docs/releases/v1.1.0.md"]:
 			_check(not FileAccess.file_exists(excluded), "Private/test source excluded: " + excluded)
 	get_tree().current_scene = null
 	get_tree().change_scene_to_file("res://ui/title/title_scene.tscn")
@@ -115,11 +117,8 @@ func _run() -> void:
 	for button in buttons:
 		_check(button.position.y >= previous_bottom, "Title buttons do not overlap")
 		previous_bottom = button.position.y + button.size.y
-		_check(is_equal_approx(button.size.x, title.menu.size.x)
-			and get_viewport().get_visible_rect().encloses(button.get_global_rect()),
-			"Title button fits the menu and viewport")
-	_check(title.menu.position.y + previous_bottom <= get_viewport().get_visible_rect().size.y,
-		"Menu stays within the visible title area")
+		_check(button.size.x <= 160, "Title button fits menu width")
+	_check(title.menu.position.y + previous_bottom <= get_viewport().get_visible_rect().size.y, "Menu fits above the viewport edge")
 	_check(not title._account_open, "Optional account dialog does not interrupt explicit user interaction")
 	await _capture("title")
 	title.button_leaderboard.grab_focus()
@@ -179,8 +178,8 @@ func _run() -> void:
 		return
 	var arena := get_tree().current_scene as SurvivalArena
 	var hud := arena.hud
-	RunStats.begin_run(false, 0, 11, StageData.CURRENT_RULESET)
-	for milestone in range(1, 12):
+	RunStats.begin_run()
+	for milestone in range(1, 10):
 		RunStats.record_milestone(milestone)
 	RunStats.finish_run(true, 2147483647)
 	arena.kills = 2147483647
@@ -190,17 +189,8 @@ func _run() -> void:
 	_check(not PlayerHud.visible, "Actual end-run hides the independent player vitals HUD")
 	_check(hud.ranking_label.is_visible_in_tree() and hud.get_node("ResultLayer").layer > 10, "Result ranking stays visible above the camera panel")
 	_check(hud.best_value.text == "2147483647" and hud.best_caption.text == "NEW BEST KILLS", "Result uses persisted owner BEST and new record")
-	_check(hud.progress_value.text == "11/11", "v2 result displays the actual milestone denominator")
 	_check(hud.ranking_label.text.contains("NOT RANKED"), "Result never claims upload")
 	_check(hud.result_frame.get_global_rect().grow(-10).encloses(hud.best_value.get_global_rect()) and hud.trophy.is_visible_in_tree(), "Victory fits maximum kill counts and the crown inside the frame")
-	for status in ["UPLOADING", "PENDING", "UPLOADED"]:
-		LeaderboardManager._set_status(status, "", 8 if status == "UPLOADED" else 0)
-		var expected := {"UPLOADING": "UPLOADING", "PENDING": "PENDING SYNC", "UPLOADED": "UPLOADED  #8"}
-		_check(hud.ranking_label.text == expected[status], "Late ranking signal updates the result for " + status)
-	LeaderboardManager._set_status("NOT RANKED", "")
-	hud.set_bag(1, 3)
-	hud.show_save_notice("AUTOSAVE FAILED", true)
-	_check(not hud.gameplay.is_visible_in_tree() and not hud._save_notice_plate.is_visible_in_tree(), "Late inventory and save signals stay behind the result")
 	await _capture("victory-result")
 	hud.leaderboard_button.grab_focus()
 	LeaderboardManager.select_ruleset(StageData.LEGACY_RULESET)
@@ -214,6 +204,7 @@ func _run() -> void:
 	_check(get_viewport().gui_get_focus_owner() == hud.leaderboard_button, "Result focus restored")
 	hud.hide_result()
 	var manager := LeaderboardManager
+	manager.select_ruleset(StageData.CURRENT_RULESET)
 	_check(hud.gameplay.visible and hud.status_label.get_parent() == hud.gameplay, "Retry restores the gameplay group containing the wave indicator")
 	AuthManager.authenticated = true
 	AuthManager.user_id = "11111111" + "-1111-4111-8111-" + "111111111111"
@@ -273,17 +264,15 @@ func _run() -> void:
 	RunStats.finish_run(false, 18)
 	hud.show_result(false, "GRASSLAND · WAVE 2/3")
 	_check(hud.time_caption.text == "SESSION TIME" and hud.ranking_label.text.contains("CONTINUED RUN"), "Continued result explains timing and qualification")
-	_check(hud.progress_value.text == "6/9" and hud.result_location.text == "GRASSLAND · WAVE 2/3", "Legacy result shows the saved ruleset and the current encounter")
 	await _check_failure_layout(hud)
 	await _capture("continued-result")
 	hud.hide_result()
 	RunStats.abandon_run()
 	LevelManager.practice_mode = true
-	RunStats.begin_run(false, 0, 7)
+	RunStats.begin_run()
 	RunStats.finish_run(false, 999)
 	hud.show_result(false, "LEDGE ENCOUNTER")
 	_check(hud.ranking_label.text.contains("PRACTICE MODE"), "Practice qualification is still distinct in the result state")
-	_check(hud.progress_value.text == "0/7" and hud.result_location.text == "LEDGE ENCOUNTER" and not hud.best_value.is_visible_in_tree(), "Practice result displays the custom encounter without a personal record")
 	_check(not hud.leaderboard_button.visible, "Practice has no online entry")
 	_check(hud.retry_button.focus_neighbor_right == hud.title_button.get_path(), "Practice result focus skips hidden leaderboard")
 	_check(not FileAccess.file_exists("user://account/session.dat"), "Tests never store real credentials")

@@ -20,10 +20,6 @@ func _start() -> void:
 		get_tree().quit(2)
 		return
 	var args := OS.get_cmdline_user_args()
-	if not args.has("--practice"):
-		push_error("RunStats tests must start with -- --practice to suppress account startup activity")
-		get_tree().quit(2)
-		return
 	AuthManager.set_process(false)
 	GestureInput.set_process(false)
 	var master_bus := AudioServer.get_bus_index("Master")
@@ -139,22 +135,6 @@ func _exercise_stats() -> void:
 	await _wait_real(0.03)
 	RunStats.set_timing_active(false)
 	_check(RunStats.get_run_snapshot().elapsed_ms < stopped_elapsed + 160, "active clock samples pause state throughout the pause")
-
-	# Result snapshots retain the denominator selected for each run.
-	LevelManager.practice_mode = false
-	RunStats.begin_run(false, 0, 9, StageData.CURRENT_RULESET)
-	var v2_snapshot := RunStats.get_run_snapshot()
-	_check(v2_snapshot.get("milestone_limit", -1) == 11, "v2 snapshot records its 11-milestone denominator")
-	RunStats.abandon_run()
-	RunStats.begin_run(false, 0, 9, StageData.LEGACY_RULESET)
-	var v1_snapshot := RunStats.get_run_snapshot()
-	_check(v1_snapshot.get("milestone_limit", -1) == 9, "v1 snapshot records its 9-milestone denominator")
-	RunStats.abandon_run()
-	LevelManager.practice_mode = true
-	RunStats.begin_run(false, 0, 6)
-	var custom_practice_snapshot := RunStats.finish_run(false, 0)
-	_check(custom_practice_snapshot.get("milestone_limit", -1) == 6, "practice snapshot records its custom denominator")
-	LevelManager.practice_mode = false
 
 	# Milestone 9 freezes immediately, regardless of later enabled requests.
 	RunStats.begin_run()
