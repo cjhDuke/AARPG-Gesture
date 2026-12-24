@@ -34,10 +34,10 @@ var _trail : Line2D
 @export var max_speed : float = 400.0
 @export var catch_audio : AudioStream
 ## 受控飞行：最大速度、加速度（像素/秒、像素/秒²）
-@export var guided_max_speed : float = 340.0
-@export var guided_accel : float = 2600.0
+@export var guided_max_speed : float = 900.0
+@export var guided_accel : float = 15000.0
 ## 追目标的"弹簧"增益：期望速度 = min( guided_max_speed, 离目标距离 * guided_gain )，越大越跟手
-@export var guided_gain : float = 10.0
+@export var guided_gain : float = 28.0
 
 @onready var animation_player: AnimationPlayer = $AnimationPlayer
 @onready var audio: AudioStreamPlayer2D = $AudioStreamPlayer2D

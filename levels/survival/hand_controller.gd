@@ -45,7 +45,7 @@ const ATTACK_COOLDOWN : float = 0.7
 const PSI_START_MIN : float = 0.3
 ## 起飞后这段时间内目标点固定不动，不追光标（握拳瞬间掌心会跳）：
 ## 手势模式固定在握拳那一刻的光标位置；键盘模式固定在主角朝向前方 LAUNCH_FIXED_DIST 像素
-const LAUNCH_FIXED_TIME : float = 0.06
+const LAUNCH_FIXED_TIME : float = 0.03
 const LAUNCH_FIXED_DIST : float = 70.0
 ## 光标离主角不到这么远时，起飞方向用主角朝向
 const LAUNCH_AIM_MIN_DIST : float = 8.0

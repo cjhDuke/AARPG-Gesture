@@ -1,5 +1,5 @@
 {
-  "backend": "classic",
+  "backend": "mediapipe",
   "python": "python",
   "net": {
     "host": "127.0.0.1",
