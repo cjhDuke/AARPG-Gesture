@@ -1,4 +1,5 @@
 {
+  "backend": "classic",
   "python": "python",
   "net": {
     "host": "127.0.0.1",
@@ -82,5 +83,21 @@
     "dead_zone": 0.008,
     "zone_inner": 0.10,
     "zone_outer": 0.18
+  },
+  "mediapipe": {
+    "model_path": "models/hand_landmarker.task",
+    "clahe_clip": 2.2,
+    "clahe_grid": 8,
+    "blur_kernel": 3,
+    "min_detection_confidence": 0.5,
+    "min_presence_confidence": 0.5,
+    "min_tracking_confidence": 0.5,
+    "finger_ext_ratio": 1.12,
+    "fist_max_ratio": 0.55,
+    "palm_min_ratio": 0.85,
+    "debounce_frames": 2,
+    "fist_release_frames": 2,
+    "smooth_alpha": 0.72,
+    "dead_zone": 0.005
   }
 }

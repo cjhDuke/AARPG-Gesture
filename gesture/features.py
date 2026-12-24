@@ -28,6 +28,8 @@ class HandFeatures:
     bbox: tuple = None
     edge: bool = False             # 掩膜贴到操作框左 / 右 / 上边界（形状被裁掉，不可信）
     confident_fist: bool = False
+    landmarks: list = None         # MediaPipe 21 关键点像素坐标 [(x, y), ...]
+    extended_fingers: int = 0      # 伸直手指数（0-4，不含大拇指）
 
 
 def largest_contour(mask):

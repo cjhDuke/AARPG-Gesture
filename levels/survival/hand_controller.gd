@@ -14,16 +14,13 @@ const ARENA_RECT := Rect2( 28, 44, 456, 200 )
 ## 手的活动区域（掌心在操作框里的归一化坐标 0-1）映射到光标可达矩形 CURSOR_RECT。
 ## 关键约束：掌心不能要求贴到框边，否则半只手会出框（右边就是摄像头画面边缘）被裁掉，
 ## 张开 / 握拳会误判。用户录像里手宽约 150 摄像头像素，所以两侧各留约 0.22 的边距。
-## 按默认操作框 right（270x480）推出：
-## 横向 0.22-0.78 = 151 像素 -> 338 游戏像素（增益约 2.2，靠下面的平滑和限速压住手感）；
-## 纵向 0.25-0.80 = 264 像素 -> 200 游戏像素（增益约 0.76）。
-## 换了操作框尺寸要重算。协议里没有操作框的像素尺寸，所以用归一化常量。
-const HAND_X_MIN : float = 0.22
-const HAND_X_MAX : float = 0.78
-const HAND_Y_MIN : float = 0.25
-const HAND_Y_MAX : float = 0.80
-## 光标可达矩形：纵向铺满 ARENA_RECT，横向在 ARENA_RECT 内居中（两侧各约 59 像素够不到）
-const CURSOR_RECT := Rect2( 87, 44, 338, 200 )
+## 全屏/宽框映射下光标几乎覆盖整个房间。
+const HAND_X_MIN : float = 0.12
+const HAND_X_MAX : float = 0.88
+const HAND_Y_MIN : float = 0.15
+const HAND_Y_MAX : float = 0.85
+## 光标可达矩形：放宽到几乎覆盖整个 ARENA_RECT(28, 44, 456, 200)
+const CURSOR_RECT := Rect2( 36, 44, 440, 200 )
 ## 头顶念力条的最小 y（世界坐标），保证不超出镜头上沿
 const PSI_BAR_MIN_Y : float = 12.0
 ## 离光标多远开始走 / 停下（滞回）
@@ -48,7 +45,7 @@ const ATTACK_COOLDOWN : float = 0.7
 const PSI_START_MIN : float = 0.3
 ## 起飞后这段时间内目标点固定不动，不追光标（握拳瞬间掌心会跳）：
 ## 手势模式固定在握拳那一刻的光标位置；键盘模式固定在主角朝向前方 LAUNCH_FIXED_DIST 像素
-const LAUNCH_FIXED_TIME : float = 0.15
+const LAUNCH_FIXED_TIME : float = 0.06
 const LAUNCH_FIXED_DIST : float = 70.0
 ## 光标离主角不到这么远时，起飞方向用主角朝向
 const LAUNCH_AIM_MIN_DIST : float = 8.0
@@ -63,16 +60,16 @@ signal upgrades_changed( levels : Dictionary )
 
 ## ---------- 调参（普通变量，练习场面板运行时会改它们） ----------
 ## 走位时光标每秒最多移动的像素数
-var cursor_max_speed : float = 300.0
+var cursor_max_speed : float = 480.0
 ## 走位时光标朝手的位置做指数平滑的时间常数（秒），越大越"肉"
-var cursor_smooth_time : float = 0.06
+var cursor_smooth_time : float = 0.025
 ## 操控回旋镖时的光标限速 / 平滑（要更跟手，所以比走位时快）
-var guided_cursor_max_speed : float = 420.0
-var guided_cursor_smooth_time : float = 0.05
+var guided_cursor_max_speed : float = 600.0
+var guided_cursor_smooth_time : float = 0.02
 ## 手势模式主角走速 = clamp( 离光标距离 * walk_speed_gain, walk_speed_min, walk_speed_max )
-var walk_speed_gain : float = 7.0
+var walk_speed_gain : float = 8.5
 var walk_speed_min : float = 40.0
-var walk_speed_max : float = 130.0
+var walk_speed_max : float = 135.0
 ## 手丢失后保持原状态的宽限（秒）；操控回旋镖时用 guided_hand_grace，回旋镖停在最后的目标点等待
 var hand_grace : float = 0.3
 var guided_hand_grace : float = 0.6

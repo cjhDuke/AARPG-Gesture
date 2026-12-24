@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import tempfile
+import threading
 import sys
 import time
 
@@ -28,6 +29,8 @@ def load_config(path):
 def parse_args():
     p = argparse.ArgumentParser(description="传统图像处理手势识别（OpenCV）")
     p.add_argument("--config", default=os.path.join(HERE, "config.json"))
+    p.add_argument("--backend", choices=("classic", "mediapipe"), default=None,
+                   help="识别后端：mediapipe（DIP预处理+21关键点，全屏）或 classic（纯传统背景差分+肤色）")
     p.add_argument("--data-dir", help="绝对用户数据目录（保存 state.json、录像和截图）")
     p.add_argument("--video", help="用视频文件代替摄像头")
     p.add_argument("--image", help="用单张图片代替摄像头")
@@ -138,6 +141,74 @@ def encode_stage(stage, frame, rect, seg, feats, cfg):
     return buf.tobytes() if ok else None
 
 
+def _tracker_cfg_for(cfg, backend):
+    """按当前后端构造防抖与平滑配置（mediapipe 模式使用更低延迟参数）。"""
+    if backend != "mediapipe":
+        return cfg
+    m = cfg.get("mediapipe", {})
+    tr = dict(cfg["tracker"])
+    tr["debounce_frames"] = int(m.get("debounce_frames", 2))
+    tr["fist_release_frames"] = int(m.get("fist_release_frames", 2))
+    tr["fist_release_frames_edge"] = tr["fist_release_frames"]
+    tr["smooth_alpha"] = float(m.get("smooth_alpha", 0.72))
+    tr["dead_zone"] = float(m.get("dead_zone", 0.005))
+    out = dict(cfg)
+    out["tracker"] = tr
+    return out
+
+
+def _create_mediapipe_backend(cfg):
+    try:
+        from mediapipe_backend import MediaPipeHandBackend
+        return MediaPipeHandBackend(cfg)
+    except Exception as e:
+        print("警告：MediaPipe 后端初始化失败（%s），自动回退到 classic 传统管线。" % e, file=sys.stderr)
+        return None
+
+
+class FrameEncoderWorker:
+    """独立后台线程执行预览缩略图 JPEG 编码与发送，只保留最新一帧，不阻塞主识别循环。"""
+
+    def __init__(self, net, cfg):
+        self._net = net
+        self._cfg = cfg
+        self._cond = threading.Condition()
+        self._latest = None
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def submit(self, stage, frame, rect, seg, feats):
+        with self._cond:
+            self._latest = (stage, frame, rect, seg, feats)
+            self._cond.notify()
+
+    def _loop(self):
+        while True:
+            with self._cond:
+                while self._running and self._latest is None:
+                    self._cond.wait(timeout=0.2)
+                if not self._running:
+                    break
+                job = self._latest
+                self._latest = None
+            if job is None:
+                continue
+            stage, frame, rect, seg, feats = job
+            try:
+                jpg = encode_stage(stage, frame, rect, seg, feats, self._cfg)
+                if jpg:
+                    self._net.send_frame(stage, jpg)
+            except Exception:
+                pass
+
+    def close(self):
+        with self._cond:
+            self._running = False
+            self._cond.notify_all()
+        self._thread.join(timeout=1.0)
+
+
 def run():
     args = parse_args()
     cfg = load_config(args.config)
@@ -158,7 +229,15 @@ def run():
         print("错误：无法绑定命令端口（%s）。可能已有一个识别进程在运行，请先关掉它。" % e, file=sys.stderr)
         return 3
     segmenter = Segmenter(cfg)
-    debouncer, zones, smoother = GestureDebouncer(cfg), ZoneTracker(cfg), PointSmoother(cfg)
+    backend = args.backend or cfg.get("backend", "classic")
+    mp_backend = None
+    if backend == "mediapipe":
+        mp_backend = _create_mediapipe_backend(cfg)
+        if mp_backend is None:
+            backend = "classic"
+    tcfg = _tracker_cfg_for(cfg, backend)
+    debouncer, zones, smoother = GestureDebouncer(tcfg), ZoneTracker(tcfg), PointSmoother(tcfg)
+    encoder_worker = FrameEncoderWorker(net, cfg)
     view = debug_view.DebugView(paths["screenshots"]) if show_window else None
     stage, seq = 0, 0
     roi_idx = load_roi_index(cfg, paths["state"])
@@ -170,6 +249,7 @@ def run():
                 segmenter.set_background(bg)
     recorder = Recorder(paths["recordings"], cfg.get("record_max_seconds", 30.0))
     toggle_rec = False
+    switch_backend = False
     auto_cal_at = int(cfg["calibration"].get("auto_start_frame", 0))
     was_calibrated = segmenter.calibrated
     cycle_roi = False
@@ -209,26 +289,56 @@ def run():
             if recorder.active and recorder.write(frame):  # 写的是未叠加任何标记的原始画面
                 print("录像到达时长上限，已自动保存。")
             t0 = time.perf_counter()
-            if cycle_roi:  # 换操作框位置：脸或杂物在框里时用
+            if switch_backend:
+                switch_backend = False
+                target = "classic" if backend == "mediapipe" else "mediapipe"
+                if target == "mediapipe":
+                    if mp_backend is None:
+                        mp_backend = _create_mediapipe_backend(cfg)
+                    if mp_backend is not None:
+                        backend = "mediapipe"
+                else:
+                    backend = "classic"
+                    if not segmenter.calibrated and not segmenter.calibrating:
+                        segmenter.calibrate()
+                tcfg = _tracker_cfg_for(cfg, backend)
+                debouncer, zones, smoother = GestureDebouncer(tcfg), ZoneTracker(tcfg), PointSmoother(tcfg)
+            if cycle_roi and backend == "classic":  # 换操作框位置：脸或杂物在框里时用
                 cycle_roi = False
                 roi_idx = (roi_idx + 1) % len(cfg["roi_presets"])
                 save_roi_index(roi_idx, paths["state"])
-                debouncer, zones = GestureDebouncer(cfg), ZoneTracker(cfg)
+                tcfg = _tracker_cfg_for(cfg, backend)
+                debouncer, zones = GestureDebouncer(tcfg), ZoneTracker(tcfg)
                 smoother.reset()
                 segmenter.calibrate()  # 换了位置，背景要重新采集
-            roi, rect = crop_roi(frame, cfg["roi_presets"][roi_idx])
-            # 开机后自动采一次背景（此时手通常不在框里）；不对就按 F3 / c 重采
-            if auto_cal_at and n_done == auto_cal_at and not segmenter.calibrated and not segmenter.calibrating:
-                segmenter.calibrate()
-            part_started = time.perf_counter() if profile else 0.0
-            seg = segmenter.process(roi)
-            if profile:
-                profile.add("分割", time.perf_counter() - part_started)
-            if segmenter.calibrated and not was_calibrated:
-                recorder.update_meta(roi_idx, segmenter.bg)
-            was_calibrated = segmenter.calibrated
-            part_started = time.perf_counter() if profile else 0.0
-            feats = features.extract(seg.mask, cfg)
+            elif cycle_roi:
+                cycle_roi = False
+
+            if backend == "mediapipe":
+                rect = (0, 0, frame.shape[1], frame.shape[0])
+                roi = frame
+                part_started = time.perf_counter() if profile else 0.0
+                seg, feats = mp_backend.process(frame, t_ms)
+                if profile:
+                    profile.add("DIP预处理+MediaPipe", time.perf_counter() - part_started)
+                    part_started = time.perf_counter()
+                calibrated_now, calibrating_now = True, False
+            else:
+                roi, rect = crop_roi(frame, cfg["roi_presets"][roi_idx])
+                # 开机后自动采一次背景（此时手通常不在框里）；不对就按 F3 / c 重采
+                if auto_cal_at and n_done == auto_cal_at and not segmenter.calibrated and not segmenter.calibrating:
+                    segmenter.calibrate()
+                part_started = time.perf_counter() if profile else 0.0
+                seg = segmenter.process(roi)
+                if profile:
+                    profile.add("分割", time.perf_counter() - part_started)
+                if segmenter.calibrated and not was_calibrated:
+                    recorder.update_meta(roi_idx, segmenter.bg)
+                was_calibrated = segmenter.calibrated
+                part_started = time.perf_counter() if profile else 0.0
+                feats = features.extract(seg.mask, cfg)
+                calibrated_now, calibrating_now = segmenter.calibrated, segmenter.calibrating
+
             gesture = debouncer.update(feats.gesture, feats.edge, confident_fist=feats.confident_fist)
             w, h = rect[2], rect[3]
             if feats.palm:
@@ -259,7 +369,8 @@ def run():
                      "px": round(px, 3), "py": round(py, 3),
                      "open_ratio": round(feats.open_ratio, 2), "edge": bool(feats.edge), "radius": round(feats.radius / w, 3),
                      "fps": round(fps, 1), "proc_ms": round(proc_ms, 2),
-                     "calibrated": segmenter.calibrated, "calibrating": segmenter.calibrating,
+                     "calibrated": calibrated_now, "calibrating": calibrating_now,
+                     "backend": backend,
                      # 手影用：操作框在整幅画面里的像素矩形、画面尺寸、手轮廓多边形（操作框内归一化）
                      "roi": [int(v) for v in rect], "frame": [int(frame.shape[1]), int(frame.shape[0])],
                      "contour": features.simplify_contour(feats.contour, w, h) if feats.palm else []}
@@ -268,14 +379,9 @@ def run():
             if profile:
                 profile.add("状态发送", time.perf_counter() - part_started)
             part_started = time.perf_counter() if profile else 0.0
-            jpg = encode_stage(stage, frame, rect, seg, feats, cfg)
+            encoder_worker.submit(stage, frame, rect, seg, feats)
             if profile:
-                profile.add("JPEG 编码", time.perf_counter() - part_started)
-            if jpg:
-                part_started = time.perf_counter() if profile else 0.0
-                net.send_frame(stage, jpg)
-                if profile:
-                    profile.add("画面发送", time.perf_counter() - part_started)
+                profile.add("异步编码投递", time.perf_counter() - part_started)
 
             for cmd in net.poll_commands():
                 name = cmd.get("cmd")
@@ -295,15 +401,18 @@ def run():
             if view:
                 info = {"gesture": gesture, "raw": feats.gesture, "zone": zone,
                         "open_ratio": feats.open_ratio, "solidity": feats.solidity, "radius": feats.radius,
-                        "fps": fps, "proc_ms": proc_ms, "calibrated": segmenter.calibrated,
-                        "calibrating": segmenter.calibrating,
+                        "fps": fps, "proc_ms": proc_ms, "calibrated": calibrated_now,
+                        "calibrating": calibrating_now, "backend": backend,
+                        "extended_fingers": feats.extended_fingers,
                         "rec_s": recorder.elapsed if recorder.active else None}
                 board = debug_view.compose(frame, rect, roi, seg, feats, info, cfg)
                 key = view.show(board)
                 if key == "q":
                     break
-                if key == "c":
+                if key == "c" and backend == "classic":
                     segmenter.calibrate()
+                elif key == "m":
+                    switch_backend = True
                 elif key == "v":
                     toggle_rec = True
                 elif key == "r":
@@ -322,6 +431,9 @@ def run():
         profile_ended = time.perf_counter() if profile else 0.0
         if recorder.active:
             print("录像已保存：%s" % recorder.stop())
+        encoder_worker.close()
+        if mp_backend is not None:
+            mp_backend.close()
         source.release()
         net.close()
         if view:

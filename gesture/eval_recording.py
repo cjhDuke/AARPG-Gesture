@@ -35,7 +35,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("video")
     p.add_argument("--config", default=os.path.join(HERE, "config.json"))
-    p.add_argument("--roi", type=int, help="操作框预设下标，默认用录像元数据里的")
+    p.add_argument("--backend", choices=("classic", "mediapipe"), default="classic")
+    p.add_argument("--roi", type=int, help="操作框预设下标，默认用录像元数据里的（mediapipe 模式下默认全屏）")
     p.add_argument("--open", dest="open_", default="")
     p.add_argument("--fist", default="")
     p.add_argument("--bg-frames", help="用这段帧（例如 575-590）的中值作背景")
@@ -48,6 +49,7 @@ def main():
     meta = meta or {}
     roi_idx = args.roi if args.roi is not None else int(meta.get("roi_index", 0))
     roi = cfg["roi_presets"][roi_idx % len(cfg["roi_presets"])]
+    use_roi = (args.backend == "classic") or (args.roi is not None)
 
     cap = cv2.VideoCapture(args.video)
     frames = []
@@ -57,37 +59,63 @@ def main():
             break
         if not meta.get("mirrored"):
             frame = cv2.flip(frame, 1)
-        frames.append(frame[roi["y"]:roi["y"] + roi["h"], roi["x"]:roi["x"] + roi["w"]])
+        if use_roi:
+            frames.append(frame[roi["y"]:roi["y"] + roi["h"], roi["x"]:roi["x"] + roi["w"]])
+        else:
+            frames.append(frame)
     cap.release()
     if not frames:
         print("错误：读不到任何帧。", file=sys.stderr)
         return 2
 
-    seg = Segmenter(cfg)
-    if args.bg_frames:
-        a, b = parse_ranges(args.bg_frames)[0]
-        bg = np.median(np.stack([seg._preprocess(f) for f in frames[a:b + 1]]), axis=0).astype(np.float32)
-        if args.save_bg:
-            base = os.path.splitext(args.video)[0]
-            np.save(base + ".npy", bg)
-            meta.update({"roi_index": roi_idx, "calibrated": True})
-            with open(base + ".json", "w", encoding="utf-8") as f:
-                json.dump(meta, f)
-    if bg is None or bg.shape != frames[0].shape:
-        print("错误：录像没有可用的背景模型（或尺寸与操作框不符），请用 --bg-frames 指定无手的帧。", file=sys.stderr)
-        return 2
-    seg.set_background(bg)
-
-    deb = GestureDebouncer(cfg)
     ratios, sols, raw, stable, palms, edges = [], [], [], [], [], []
-    for f in frames:
-        ft = features.extract(seg.process(f).mask, cfg)
-        ratios.append(ft.open_ratio if ft.palm else np.nan)
-        sols.append(ft.solidity if ft.palm else np.nan)
-        raw.append(ft.gesture)
-        stable.append(deb.update(ft.gesture, ft.edge, confident_fist=ft.confident_fist))
-        edges.append(ft.edge)
-        palms.append(ft.palm or (np.nan, np.nan))
+    if args.backend == "mediapipe":
+        from mediapipe_backend import MediaPipeHandBackend
+        mp_backend = MediaPipeHandBackend(cfg)
+        m = cfg.get("mediapipe", {})
+        tcfg = dict(cfg)
+        tr = dict(cfg["tracker"])
+        tr["debounce_frames"] = int(m.get("debounce_frames", 2))
+        tr["fist_release_frames"] = int(m.get("fist_release_frames", 2))
+        tr["fist_release_frames_edge"] = tr["fist_release_frames"]
+        tcfg["tracker"] = tr
+        deb = GestureDebouncer(tcfg)
+        try:
+            for idx_f, f in enumerate(frames):
+                _, ft = mp_backend.process(f, (idx_f + 1) * 33)
+                ratios.append(ft.open_ratio if ft.palm else np.nan)
+                sols.append(ft.solidity if ft.palm else np.nan)
+                raw.append(ft.gesture)
+                stable.append(deb.update(ft.gesture, ft.edge, confident_fist=ft.confident_fist))
+                edges.append(ft.edge)
+                palms.append(ft.palm or (np.nan, np.nan))
+        finally:
+            mp_backend.close()
+    else:
+        seg = Segmenter(cfg)
+        if args.bg_frames:
+            a, b = parse_ranges(args.bg_frames)[0]
+            bg = np.median(np.stack([seg._preprocess(f) for f in frames[a:b + 1]]), axis=0).astype(np.float32)
+            if args.save_bg:
+                base = os.path.splitext(args.video)[0]
+                np.save(base + ".npy", bg)
+                meta.update({"roi_index": roi_idx, "calibrated": True})
+                with open(base + ".json", "w", encoding="utf-8") as f:
+                    json.dump(meta, f)
+        if bg is None or bg.shape != frames[0].shape:
+            print("错误：录像没有可用的背景模型（或尺寸与操作框不符），请用 --bg-frames 指定无手的帧。", file=sys.stderr)
+            return 2
+        seg.set_background(bg)
+
+        deb = GestureDebouncer(cfg)
+        for f in frames:
+            ft = features.extract(seg.process(f).mask, cfg)
+            ratios.append(ft.open_ratio if ft.palm else np.nan)
+            sols.append(ft.solidity if ft.palm else np.nan)
+            raw.append(ft.gesture)
+            stable.append(deb.update(ft.gesture, ft.edge, confident_fist=ft.confident_fist))
+            edges.append(ft.edge)
+            palms.append(ft.palm or (np.nan, np.nan))
     ratios, sols, raw, stable = np.array(ratios), np.array(sols), np.array(raw), np.array(stable)
 
     for s in range(0, len(frames), 15):

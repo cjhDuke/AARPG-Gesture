@@ -9,18 +9,49 @@ TILE_W, TILE_H = 320, 384
 GREEN, YELLOW, RED, BLUE, WHITE = (0, 255, 0), (0, 255, 255), (0, 0, 255), (255, 128, 0), (255, 255, 255)
 
 
+HAND_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (17, 18), (18, 19), (19, 20),
+    (0, 17)
+]
+
+
 def _draw_hand(img, feats, off=(0, 0), thick=1):
-    """轮廓、凸包、掌心内切圆、到最远点的连线、小臂方向。"""
+    """轮廓、凸包、掌心内切圆、到最远点的连线、小臂方向、关键点骨架。"""
     ox, oy = off
-    c = (int(feats.palm[0]) + ox, int(feats.palm[1]) + oy)
-    cv2.drawContours(img, [feats.contour], -1, GREEN, 2 * thick, offset=off)
-    cv2.polylines(img, [feats.hull + np.array(off, np.int32)], True, YELLOW, thick)
-    cv2.circle(img, c, int(feats.radius), BLUE, 2 * thick)
-    cv2.line(img, c, (feats.far[0] + ox, feats.far[1] + oy), RED, 2 * thick)
-    if feats.arm_dir is not None:
-        tip = (int(c[0] + feats.arm_dir[0] * feats.radius * 1.5), int(c[1] + feats.arm_dir[1] * feats.radius * 1.5))
-        cv2.line(img, c, tip, WHITE, thick)
-    cv2.circle(img, c, 3 * thick, BLUE, -1)
+    if feats.landmarks and len(feats.landmarks) >= 21:
+        pts = [(int(pt[0] + ox), int(pt[1] + oy)) for pt in feats.landmarks]
+        for conn in HAND_CONNECTIONS:
+            cv2.line(img, pts[conn[0]], pts[conn[1]], GREEN, thick)
+        for i, pt in enumerate(pts):
+            color = YELLOW if i in (4, 8, 12, 16, 20) else WHITE
+            cv2.circle(img, pt, 2 * thick, color, -1)
+        if feats.palm:
+            c = (int(feats.palm[0]) + ox, int(feats.palm[1]) + oy)
+            cv2.circle(img, c, int(feats.radius), BLUE, 2 * thick)
+            if feats.far:
+                cv2.line(img, c, (int(feats.far[0]) + ox, int(feats.far[1]) + oy), RED, 2 * thick)
+            cv2.circle(img, c, 3 * thick, BLUE, -1)
+        if feats.hull is not None:
+            cv2.polylines(img, [feats.hull + np.array(off, np.int32)], True, (100, 220, 220), thick)
+        return
+
+    if feats.palm is not None:
+        c = (int(feats.palm[0]) + ox, int(feats.palm[1]) + oy)
+        if feats.contour is not None:
+            cv2.drawContours(img, [feats.contour], -1, GREEN, 2 * thick, offset=off)
+        if feats.hull is not None:
+            cv2.polylines(img, [feats.hull + np.array(off, np.int32)], True, YELLOW, thick)
+        cv2.circle(img, c, int(feats.radius), BLUE, 2 * thick)
+        if feats.far:
+            cv2.line(img, c, (feats.far[0] + ox, feats.far[1] + oy), RED, 2 * thick)
+        if feats.arm_dir is not None:
+            tip = (int(c[0] + feats.arm_dir[0] * feats.radius * 1.5), int(c[1] + feats.arm_dir[1] * feats.radius * 1.5))
+            cv2.line(img, c, tip, WHITE, thick)
+        cv2.circle(img, c, 3 * thick, BLUE, -1)
 
 
 def draw_overlay(roi, feats, cfg):
@@ -69,6 +100,8 @@ def _title(tile, text):
 
 def _text_panel(info):
     tile = np.zeros((TILE_H, TILE_W, 3), np.uint8)
+    backend_str = info.get("backend", "classic")
+    fingers_str = "fingers : %d/4" % info.get("extended_fingers", 0) if backend_str == "mediapipe" else "background: %s" % ("OK" if info["calibrated"] else "capturing - keep hand out" if info["calibrating"] else "NONE - press c")
     lines = [
         "gesture : %s (raw %s)" % (info["gesture"], info["raw"]),
         "zone    : %s" % info["zone"],
@@ -76,11 +109,12 @@ def _text_panel(info):
         "palm r  : %.0f px" % info["radius"],
         "fps     : %.1f" % info["fps"],
         "proc    : %.1f ms" % info["proc_ms"],
-        "background: %s" % ("OK" if info["calibrated"] else
-                            "capturing - keep hand out" if info["calibrating"] else "NONE - press c"),
+        "backend : %s" % backend_str,
+        fingers_str,
         "",
         "[c] capture background (hand OUT)",
         "[r] move ROI (keep face out)",
+        "[m] switch backend",
         "[s] save screenshot",
         "[v] start / stop recording",
         "[q]/Esc quit",
@@ -99,12 +133,29 @@ def compose(frame, roi_rect, roi, seg, feats, info, cfg):
     x, y, w, h = roi_rect
     full = frame.copy()
     cv2.rectangle(full, (x, y), (x + w, y + h), GREEN, 2)
+    backend = info.get("backend", "classic")
+    if backend == "mediapipe":
+        titles = [
+            "1 Frame + Full ROI",
+            "2 CLAHE Luma Diff (x4)",
+            "3 CLAHE Luma (L-ch)",
+            "4 Canny Edges",
+            "5 Landmarks / Palm / Reach"
+        ]
+    else:
+        titles = [
+            "1 Frame + ROI",
+            "2 Background diff (chroma)",
+            "3 Foreground AND skin",
+            "4 Morphology",
+            "5 Contour / palm circle / reach"
+        ]
     tiles = [
-        _title(_fit(full, TILE_W, TILE_H), "1 Frame + ROI"),
-        _title(_fit(seg.diff, TILE_W, TILE_H), "2 Background diff (chroma)"),
-        _title(_fit(seg.thresh, TILE_W, TILE_H), "3 Foreground AND skin"),
-        _title(_fit(seg.morph, TILE_W, TILE_H), "4 Morphology"),
-        _title(_fit(draw_overlay(roi, feats, cfg), TILE_W, TILE_H), "5 Contour / palm circle / reach"),
+        _title(_fit(full, TILE_W, TILE_H), titles[0]),
+        _title(_fit(seg.diff, TILE_W, TILE_H), titles[1]),
+        _title(_fit(seg.thresh, TILE_W, TILE_H), titles[2]),
+        _title(_fit(seg.morph, TILE_W, TILE_H), titles[3]),
+        _title(_fit(draw_overlay(roi, feats, cfg), TILE_W, TILE_H), titles[4]),
         _text_panel(info),
     ]
     return np.vstack([np.hstack(tiles[:3]), np.hstack(tiles[3:])])
