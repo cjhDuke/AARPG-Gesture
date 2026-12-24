@@ -62,7 +62,7 @@ func _ready() -> void:
 	if _walls.is_empty():
 		return
 	var body := StaticBody2D.new()
-	body.collision_layer = Enemy.LEDGE_LAYER
+	body.collision_layer = Enemy.LEDGE_LAYER | Boomerang.WALL_BLOCK_LAYER
 	if _archer_cover:
 		body.collision_layer |= EnemyProjectile.ARROW_COVER_LAYER
 	body.collision_mask = 0

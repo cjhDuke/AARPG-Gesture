@@ -60,12 +60,12 @@ signal upgrades_changed( levels : Dictionary )
 
 ## ---------- 调参（普通变量，练习场面板运行时会改它们） ----------
 ## 走位时光标每秒最多移动的像素数
-var cursor_max_speed : float = 480.0
+var cursor_max_speed : float = 900.0
 ## 走位时光标朝手的位置做指数平滑的时间常数（秒），越大越"肉"
-var cursor_smooth_time : float = 0.025
+var cursor_smooth_time : float = 0.008
 ## 操控回旋镖时的光标限速 / 平滑（要更跟手，所以比走位时快）
-var guided_cursor_max_speed : float = 600.0
-var guided_cursor_smooth_time : float = 0.02
+var guided_cursor_max_speed : float = 1100.0
+var guided_cursor_smooth_time : float = 0.006
 ## 手势模式主角走速 = clamp( 离光标距离 * walk_speed_gain, walk_speed_min, walk_speed_max )
 var walk_speed_gain : float = 8.5
 var walk_speed_min : float = 40.0

@@ -97,7 +97,7 @@
     "palm_min_ratio": 0.85,
     "debounce_frames": 2,
     "fist_release_frames": 2,
-    "smooth_alpha": 0.72,
-    "dead_zone": 0.005
+    "smooth_alpha": 0.90,
+    "dead_zone": 0.002
   }
 }

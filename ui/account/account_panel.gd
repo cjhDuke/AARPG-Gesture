@@ -240,7 +240,7 @@ func _build() -> void:
 	_content.add_child(_code_error)
 	_remember = CheckBox.new()
 	_remember.text = "Remember me on this device"
-	_remember.button_pressed = false
+	_remember.button_pressed = true
 	_submit = _button("LOGIN", _submit_form)
 	_submit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mode_button = _button("CREATE ACCOUNT", _cycle_mode)

@@ -6,6 +6,12 @@ enum State { INACTIVE, THROW, RETURN, GUIDED }
 const TRAIL_MAX_POINTS := 12
 ## 精灵相对节点的偏移（场景里 Sprite2D 在 (0,-16)）
 const SPRITE_OFFSET := Vector2( 0, -16 )
+## 挡回旋镖的专属石墙碰撞层（第 8 层），与房间外墙 Walls（16）共同阻挡飞镖；草地高台不设此层以保证高台弓手可达
+const WALL_BLOCK_LAYER : int = 128
+const WALL_MASK : int = 16 | WALL_BLOCK_LAYER
+const WALL_RADIUS : float = 6.0
+const WALL_CHECK_OFFSET := Vector2( 0, -6 )
+const WALL_SUBSTEP : float = 5.0
 
 ## 冰霜尾迹：拖尾点离敌人多近算扫到（像素）；减速时长和比例由等级决定（frost_time / frost_factor）
 const FROST_TRAIL_DIST : float = 14.0
@@ -29,15 +35,16 @@ var flight_start : Vector2
 var velocity : Vector2 = Vector2.ZERO
 var _target : Vector2 = Vector2.ZERO
 var _trail : Line2D
+var _wall_query : PhysicsShapeQueryParameters2D
 
 @export var acceleration : float = 500.0
 @export var max_speed : float = 400.0
 @export var catch_audio : AudioStream
 ## 受控飞行：最大速度、加速度（像素/秒、像素/秒²）
-@export var guided_max_speed : float = 900.0
-@export var guided_accel : float = 15000.0
+@export var guided_max_speed : float = 1200.0
+@export var guided_accel : float = 20000.0
 ## 追目标的"弹簧"增益：期望速度 = min( guided_max_speed, 离目标距离 * guided_gain )，越大越跟手
-@export var guided_gain : float = 28.0
+@export var guided_gain : float = 35.0
 
 @onready var animation_player: AnimationPlayer = $AnimationPlayer
 @onready var audio: AudioStreamPlayer2D = $AudioStreamPlayer2D
@@ -46,15 +53,56 @@ func _ready() -> void:
 	visible = false
 	state = State.INACTIVE
 	player = PlayerManager.player
+	var wall_shape := CircleShape2D.new()
+	wall_shape.radius = WALL_RADIUS
+	_wall_query = PhysicsShapeQueryParameters2D.new()
+	_wall_query.shape = wall_shape
+	_wall_query.collision_mask = WALL_MASK
+	_wall_query.collide_with_bodies = true
+	_wall_query.collide_with_areas = false
 	_make_trail()
+
+
+func _blocked_by_wall( pos : Vector2 ) -> bool:
+	var space := get_world_2d().direct_space_state
+	if space == null:
+		return false
+	_wall_query.transform = Transform2D( 0.0, pos + WALL_CHECK_OFFSET )
+	return not space.intersect_shape( _wall_query, 1 ).is_empty()
+
+
+## 分步 + X/Y 轴分离移动，防止高速飞镖隧穿 16px 石墙；返回本帧是否撞墙
+func _move_with_walls( step : Vector2 ) -> bool:
+	var dist := step.length()
+	if dist <= 0.001:
+		return false
+	var substeps := maxi( 1, int( ceilf( dist / WALL_SUBSTEP ) ) )
+	var sub := step / float( substeps )
+	var hit := false
+	for _i in substeps:
+		if absf( sub.x ) > 0.0001:
+			var next_x := global_position + Vector2( sub.x, 0.0 )
+			if _blocked_by_wall( next_x ):
+				velocity.x = 0.0
+				hit = true
+			else:
+				global_position = next_x
+		if absf( sub.y ) > 0.0001:
+			var next_y := global_position + Vector2( 0.0, sub.y )
+			if _blocked_by_wall( next_y ):
+				velocity.y = 0.0
+				hit = true
+			else:
+				global_position = next_y
+	return hit
 
 
 func _physics_process(delta: float) -> void:
 	flight_start = global_position + SPRITE_OFFSET
 	if state == State.THROW:
 		speed -= acceleration * delta
-		position += direction * speed * delta
-		if speed <= 0:
+		if _move_with_walls( direction * speed * delta ) or speed <= 0:
+			speed = maxf( speed, 120.0 )
 			state = State.RETURN
 		pass
 	elif state == State.GUIDED:
@@ -64,7 +112,7 @@ func _physics_process(delta: float) -> void:
 		if dist > 0.01:
 			desired = to_target / dist * minf( guided_max_speed, dist * guided_gain )
 		velocity = velocity.move_toward( desired, guided_accel * delta )
-		global_position += velocity * delta
+		_move_with_walls( velocity * delta )
 		speed = velocity.length()
 	elif state == State.RETURN:
 		direction = global_position.direction_to( player.global_position )
