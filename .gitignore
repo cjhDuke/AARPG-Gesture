@@ -64,6 +64,7 @@ Desktop.ini
 /docs/ai/leaderboard-design.md
 /docs/ai/survival-mode-plan.md
 /docs/_local/
+/docs/*.docx
 
 # 阶段验证临时目录与本地服务数据库
 /.stage[0-9]*_checks/

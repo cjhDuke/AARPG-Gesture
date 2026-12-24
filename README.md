@@ -1,26 +1,32 @@
 # PSI HAND
 
-[![版本 1.2.0](https://img.shields.io/badge/Version-1.2.0-A26935)](docs/releases/v1.2.0.md)
+[![版本 1.3.0](https://img.shields.io/badge/Version-1.3.0-A26935)](docs/releases/v1.3.0.md)
 [![Godot 4.6.3](https://img.shields.io/badge/Godot-4.6.3-478CBF?logo=godotengine&logoColor=white)](project.godot)
 [![OpenCV 手势识别](https://img.shields.io/badge/OpenCV-Hand%20Tracking-29776E?logo=opencv&logoColor=white)](#工作原理)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-395C9E)](#安装)
 
 一款用摄像头玩的 2D 像素生存游戏。**张掌走位，握拳控镖，松手收回**。穿过地牢、草地与遗迹，在清波后挑选强化搭配打法，最后迎战三形态巫师 Boss。没有摄像头也能用键盘打完整局。
 
-![PSI HAND v1.1.0 游客主菜单，含存档、排行榜和设置入口](docs/art/release_v110.png)
+![PSI HAND v1.3.0 像素风主菜单](docs/art/release_v130_title.png)
 
-*v1.1.0 Windows 候选包实机截图，游客模式。*
+*v1.3.0 Windows 实机截图：像素风主菜单（PSIHAND 点阵字标与背景战斗小剧场）。*
+
+## 实机演示
+
+| 地牢实机战斗（旋转斩与像素风 HUD） | 终关巫师大厅（三形态 Boss 战） |
+| :---: | :---: |
+| ![地牢实机战斗](docs/art/release_v130_combat.png) | ![终关巫师大厅 Boss 战](docs/art/release_v130_boss.png) |
 
 ## 功能特点
 
-- **手势战斗**：角色跟随手掌的位置走动，敌人靠近时自动挥剑。握拳后角色站定，回旋镖跟着手走，可以飞上高台或绕到盾兵背后攻击。
+- **手势战斗**：角色高速跟随手掌位置走动，敌人靠近时自动释放旋转斩。握拳后角色站定，念力回旋镖实时追随手势，可飞越草地高台或绕到盾兵背后攻击，地牢与遗迹石墙会真实阻挡回旋镖。
 - **四关战役**：包含地牢（3 波）、草地（3 波）、遗迹（2 波）与巫师大厅（三形态终关 Boss），首次游玩提供新手训练房引导。击败敌人可拾取补给，指定波次结束后从三种随机强化中选一项。
-- **随时续玩**：支持手动存档和波次自动存档。游客可离线游玩，登录后可同步存档和个人最高击杀数。
+- **随时续玩**：支持手动存档和波次自动存档。游客可离线游玩；账号登录默认记住本机凭据（DPAPI 加密），下次启动自动静默恢复并同步云存档与个人最高击杀数。
 - **线上排行榜**：先比较闯关进度，同进度再比较有效用时。游客联网即可浏览，登录并取得排名资格的新局才能提交成绩。
 
 ## 安装
 
-从 [Releases](https://github.com/cjhDuke/AARPG-Gesture/releases) 下载 `AARPG-Gesture-win-x64-Setup.exe`，安装后从开始菜单或桌面打开 **PSI HAND**。在主菜单选择 **START**。登录提示可用 **X** 或 **Esc** 关闭。
+从 [Releases](https://github.com/cjhDuke/AARPG-Gesture/releases) 下载 `AARPG-Gesture-win-x64-Setup.exe`，安装后从开始菜单或桌面打开 **PSI HAND**。在主菜单选择 **NEW RUN**。登录提示可用 **X** 或 **Esc** 关闭。
 
 每次打开游戏都会后台检查更新。有新版时可选 **UPDATE & START**，游戏优先下载差分更新，安装完成后会自动重开。选 **LATER** 可继续当前版本。差分不可用时会下载整包。
 
@@ -44,7 +50,7 @@ python -m pip install -r gesture/requirements.txt
 | **Q** / **E** | 分别使用背包中的苹果 / 药水 |
 | **Esc** | 暂停或返回 |
 
-使用摄像头时，看到 **KEEP HAND OUT** 先把手移出操作框，等 **READY - HAND IN** 出现后再伸手。**F1** 切换摄像头预览视图（紧凑 / 完整 / 隐藏），**F2** 切换图像处理阶段预览（RAW / DIFF / MASK / MORPH），**F3** 重新采集背景，**F4** 切换操作框预设。菜单用键盘或鼠标操作。
+使用摄像头时，默认 **mediapipe** 混合模式支持全屏免标定直接伸手操作；切换到 **classic** 纯传统模式时，看到 **KEEP HAND OUT** 先把手移出操作框，等 **READY - HAND IN** 出现后再伸手。**F1** 切换摄像头预览视图（紧凑 / 完整 / 隐藏），**F2** 切换图像处理阶段预览（RAW / DIFF / MASK / MORPH），**F3** 重新采集背景，**F4** 切换操作框预设。菜单用键盘或鼠标操作。
 
 ## 工作原理
 
@@ -73,4 +79,4 @@ python -m pip install -r gesture/requirements.txt
 
 ## 致谢
 
-角色、地图和部分音效来自 Michael Games 的教程素材。UI 图集来自 Kibyra，强化图标来自 Quintino Pixels。字体采用 DungeonFont 和 Abaddon Light。完整署名见 [第三方素材与许可](THIRD_PARTY_NOTICES.md)。
+角色、地图和部分音效来自 Michael Games 的教程素材。UI 图集来自 Kibyra，强化图标来自 Quintino Pixels。字体采用 DungeonFont、Abaddon Light 与 Fusion Pixel。完整署名见 [第三方素材与许可](THIRD_PARTY_NOTICES.md)。
